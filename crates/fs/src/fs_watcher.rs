@@ -31,7 +31,7 @@ pub enum OsWatcherKind {
 impl OsWatcherKind {
     /// Poll watches and native macOS/Windows watches cover their whole subtree;
     /// native Linux (inotify) watches cover one directory.
-    fn is_recursive(self) -> bool {
+    pub fn is_recursive(self) -> bool {
         self == Self::Poll || cfg!(any(target_os = "windows", target_os = "macos"))
     }
 }

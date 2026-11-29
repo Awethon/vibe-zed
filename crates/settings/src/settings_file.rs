@@ -1,14 +1,19 @@
 use crate::{settings_content::SettingsContent, settings_store::SettingsStore};
 use collections::HashSet;
-use fs::{Fs, PathEventKind};
+use fs::{Fs, PathEventKind, fs_watcher::OsWatcherKind};
 use futures::{StreamExt, channel::mpsc};
 use gpui::{App, BackgroundExecutor, ReadGlobal};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use util::ResultExt as _;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fs::FakeFs;
+    use fs::{FakeFs, RealFs};
 
     use gpui::TestAppContext;
     use serde_json::json;
@@ -93,6 +98,62 @@ mod tests {
         fs.insert_file(&target_settings_path, b"B".to_vec()).await;
         assert_eq!(rx.next().await.as_deref(), Some("B"));
     }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    async fn test_watch_config_file_hears_each_replace_in_a_linked_directory(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let fs = RealFs::new(None, cx.executor());
+        let tree = util::test::TempTree::new(json!({ "config": { "settings.json": "A" } }));
+        let linked_directory = tree.path().join("link");
+        std::os::unix::fs::symlink(tree.path().join("config"), &linked_directory).unwrap();
+        let settings_path = linked_directory.join("settings.json");
+        let created_path = linked_directory.join("keymap.json");
+
+        let (mut settings_rx, _settings_task) =
+            watch_config_file(&cx.background_executor, fs.clone(), settings_path.clone());
+        let (mut created_rx, _created_task) =
+            watch_config_file(&cx.background_executor, fs.clone(), created_path.clone());
+        assert_eq!(settings_rx.next().await.as_deref(), Some("A"));
+        assert_eq!(created_rx.next().await.as_deref(), Some(""));
+
+        hear_each_replace(
+            fs.as_ref(),
+            &settings_path,
+            &mut settings_rx,
+            &["A", "B", "C"],
+        )
+        .await;
+        hear_each_replace(
+            fs.as_ref(),
+            &created_path,
+            &mut created_rx,
+            &["", "K", "L", "M"],
+        )
+        .await;
+        hear_each_replace(fs.as_ref(), &settings_path, &mut settings_rx, &["C", "D"]).await;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    async fn hear_each_replace(
+        fs: &dyn Fs,
+        path: &Path,
+        rx: &mut mpsc::UnboundedReceiver<String>,
+        texts: &[&str],
+    ) {
+        for (previous, text) in texts.iter().zip(texts.iter().skip(1)) {
+            fs.atomic_write(path.to_path_buf(), text.to_string())
+                .await
+                .unwrap();
+            let mut heard = rx.next().await;
+            while heard.as_deref() == Some(*previous) {
+                heard = rx.next().await;
+            }
+            assert_eq!(heard.as_deref(), Some(*text));
+        }
+    }
 }
 
 pub const EMPTY_THEME_NAME: &str = "empty-theme";
@@ -175,8 +236,11 @@ pub fn watch_config_file(
 ) -> (mpsc::UnboundedReceiver<String>, gpui::Task<()>) {
     let (tx, rx) = mpsc::unbounded();
     let task = executor.spawn(async move {
-        let path = fs.canonicalize(&path).await.unwrap_or_else(|_| path);
-        let (events, _) = fs.watch(&path, Duration::from_millis(100)).await;
+        let (path, directory) = resolve_config_file(fs.as_ref(), path).await;
+        let (events, watcher) = fs.watch(&path, Duration::from_millis(100)).await;
+        if let Some(directory) = &directory {
+            watcher.add(directory).log_err();
+        }
         futures::pin_mut!(events);
 
         let contents = fs.load(&path).await.unwrap_or_default();
@@ -184,12 +248,13 @@ pub fn watch_config_file(
             return;
         }
 
-        loop {
-            if events.next().await.is_none() {
-                break;
-            }
-
-            if let Ok(contents) = fs.load(&path).await
+        while let Some(batch) = events.next().await {
+            let names_file = directory.is_none()
+                || batch
+                    .iter()
+                    .any(|event| event.path == path || event.kind == Some(PathEventKind::Rescan));
+            if names_file
+                && let Ok(contents) = fs.load(&path).await
                 && tx.unbounded_send(contents).is_err()
             {
                 break;
@@ -280,4 +345,24 @@ pub fn update_settings_file_with_completion(
     update: impl 'static + Send + FnOnce(&mut SettingsContent, &App),
 ) -> futures::channel::oneshot::Receiver<anyhow::Result<()>> {
     SettingsStore::global(cx).update_settings_file_with_completion(fs, update)
+}
+
+async fn resolve_config_file(fs: &dyn Fs, path: PathBuf) -> (PathBuf, Option<PathBuf>) {
+    let path = if let Ok(path) = fs.canonicalize(&path).await {
+        path
+    } else if fs.read_link(&path).await.is_err()
+        && let Some((directory, file_name)) = path.parent().zip(path.file_name())
+        && let Ok(directory) = fs.canonicalize(directory).await
+    {
+        directory.join(file_name)
+    } else {
+        return (path, None);
+    };
+    let directory = path
+        .parent()
+        .filter(|directory| {
+            !OsWatcherKind::Native.is_recursive() && !fs.requires_poll_watcher(directory)
+        })
+        .map(Path::to_path_buf);
+    (path, directory)
 }
