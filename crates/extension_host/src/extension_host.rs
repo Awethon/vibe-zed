@@ -113,6 +113,7 @@ static SUPPRESSED_EXTENSIONS: LazyLock<FxHashSet<&str>> = LazyLock::new(|| {
         "ty",
         "basedpyright",
         "basher",
+        "scala",
         // ACP
         "opencode",
         "mistral-vibe",

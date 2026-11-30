@@ -26,6 +26,7 @@ mod json;
 mod package_json;
 mod python;
 mod rust;
+mod scala;
 mod tailwind;
 mod tailwindcss;
 mod typescript;
@@ -57,6 +58,7 @@ pub fn init(languages: Arc<LanguageRegistry>, fs: Arc<dyn Fs>, node: NodeRuntime
     let python_toolchain_provider = Arc::new(python::PythonToolchainProvider::new(fs.clone()));
     let rust_context_provider = Arc::new(rust::RustContextProvider);
     let rust_lsp_adapter = Arc::new(rust::RustLspAdapter);
+    let metals_lsp_adapter = Arc::new(scala::MetalsLspAdapter);
     let tailwind_adapter = Arc::new(tailwind::TailwindLspAdapter::new(node.clone()));
     let tailwindcss_adapter = Arc::new(tailwindcss::TailwindCssLspAdapter::new(node.clone()));
     let typescript_context = Arc::new(typescript::TypeScriptContextProvider::new(fs.clone()));
@@ -162,6 +164,12 @@ pub fn init(languages: Arc<LanguageRegistry>, fs: Arc<dyn Fs>, node: NodeRuntime
             context: Some(rust_context_provider),
             manifest_name: Some(SharedString::new_static("Cargo.toml").into()),
             semantic_token_rules: Some(rust::semantic_token_rules()),
+            ..Default::default()
+        },
+        LanguageInfo {
+            name: "scala",
+            adapters: vec![metals_lsp_adapter],
+            context: Some(Arc::new(scala::scala_task_context())),
             ..Default::default()
         },
         LanguageInfo {
