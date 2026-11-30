@@ -146,6 +146,7 @@ profiling.workspace = true
 project.workspace = true
 project_panel.workspace = true
 project_symbols.workspace = true
+search_everywhere.workspace = true
 project_bookmarks.workspace = true
 recent_projects.workspace = true
 release_channel.workspace = true

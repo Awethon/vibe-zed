@@ -117,10 +117,14 @@ enum Presentation {
 /// The default size for a given preview layout. With the preview hidden the
 /// picker uses its standard size; showing a preview expands it to the larger
 /// "telescope" size so the results pane isn't cramped beside the preview.
-fn default_shape_for_layout(hidden: shape::Centered, layout: preview::Layout) -> shape::Centered {
+fn default_shape_for_layout(
+    hidden: shape::Centered,
+    with_preview: Option<shape::Centered>,
+    layout: preview::Layout,
+) -> shape::Centered {
     match layout {
         preview::Layout::Hidden => hidden,
-        preview::Layout::Right | preview::Layout::Below => shape::Centered::default(),
+        preview::Layout::Right | preview::Layout::Below => with_preview.unwrap_or_default(),
     }
 }
 
@@ -136,6 +140,7 @@ pub struct Picker<D: PickerDelegate> {
     /// The size the picker opens at (and resets to). Defaults depend on whether
     /// the picker has a preview; see [`Picker::initial_width`] / [`Picker::max_height`].
     default_shape: shape::Centered,
+    preview_shape: Option<shape::Centered>,
     size_bounds: shape::SizeBounds,
     /// An external control to display a scrollbar in the `Picker`.
     show_scrollbar: bool,
@@ -631,10 +636,12 @@ impl<D: PickerDelegate> Picker<D> {
             shape: persisted_shape.unwrap_or_else(|| {
                 shape::Shape::HorizontallyCentered(default_shape_for_layout(
                     default_shape,
+                    None,
                     initial_layout,
                 ))
             }),
             default_shape,
+            preview_shape: None,
             show_scrollbar: false,
             presentation: Presentation::Modal {
                 resizable: has_preview,
@@ -703,6 +710,30 @@ impl<D: PickerDelegate> Picker<D> {
             self.shape.set_initial_height(height);
         }
         self
+    }
+
+    /// Keeps the picker's width when a preview is shown, with this total
+    /// height and the preview taking this fraction of the viewport height,
+    /// instead of growing to the larger "telescope" size.
+    pub fn preview_shape(mut self, height: Rems, preview_viewport_fraction: f32) -> Self {
+        let preview_shape = shape::Centered {
+            width: self.default_shape.width,
+            height: height.into(),
+            preview_size: shape::ViewportFraction::fraction(preview_viewport_fraction),
+        };
+        self.preview_shape = Some(preview_shape);
+        if !self.shape_loaded_from_persistence
+            && let Some(layout) = self.preview_layout()
+            && layout != preview::Layout::Hidden
+        {
+            self.shape = shape::Shape::HorizontallyCentered(preview_shape);
+        }
+        self
+    }
+
+    pub fn is_preview_visible(&self) -> bool {
+        self.preview_layout()
+            .is_some_and(|layout| layout != preview::Layout::Hidden)
     }
 
     /// Whether the live shape still reflects the hidden-layout default, i.e. it
@@ -1630,6 +1661,7 @@ impl<D: PickerDelegate> Picker<D> {
             .unwrap_or_else(|| {
                 shape::Shape::HorizontallyCentered(default_shape_for_layout(
                     self.default_shape,
+                    self.preview_shape,
                     layout,
                 ))
             });
