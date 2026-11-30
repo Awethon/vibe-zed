@@ -3770,6 +3770,7 @@ impl Project {
                     server_id: *server_id,
                 })
             }
+            LspStoreEvent::MetalsStatusChanged(_) => {}
             LspStoreEvent::LanguageServerPrompt(prompt) => {
                 cx.emit(Event::LanguageServerPrompt(prompt.clone()))
             }

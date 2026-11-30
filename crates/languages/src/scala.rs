@@ -338,6 +338,20 @@ impl LspAdapter for MetalsLspAdapter {
         Ok(original)
     }
 
+    async fn initialization_options(
+        self: Arc<Self>,
+        _: &Arc<dyn LspAdapterDelegate>,
+        _: &mut AsyncApp,
+    ) -> Result<Option<Value>> {
+        Ok(Some(json!({
+            "statusBarProvider": "on",
+            "bspStatusBarProvider": "on",
+            "moduleStatusBarProvider": "on",
+            "didFocusProvider": true,
+            "icons": "vscode",
+        })))
+    }
+
     async fn workspace_configuration(
         self: Arc<Self>,
         delegate: &Arc<dyn LspAdapterDelegate>,

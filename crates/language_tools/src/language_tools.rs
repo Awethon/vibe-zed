@@ -2,6 +2,7 @@ mod highlights_tree_view;
 mod key_context_view;
 pub mod lsp_button;
 pub mod lsp_log_view;
+pub mod metals_status;
 mod syntax_tree_view;
 
 #[cfg(test)]

@@ -1,0 +1,301 @@
+use collections::HashMap;
+use gpui::{SharedString, WeakEntity};
+use lsp::{LanguageServer, LanguageServerName};
+use serde::{Deserialize, Serialize};
+
+use crate::{LspStore, LspStoreEvent};
+
+pub const METALS_NAME: LanguageServerName = LanguageServerName::new_static("metals");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MetalsStatusType {
+    Metals,
+    Bsp,
+    Module,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MetalsStatusLevel {
+    #[default]
+    Info,
+    Warning,
+    Error,
+}
+
+impl MetalsStatusLevel {
+    fn parse(level: Option<&str>) -> Self {
+        match level {
+            Some("warn" | "warning") => Self::Warning,
+            Some("error") => Self::Error,
+            _ => Self::Info,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetalsStatusItem {
+    pub text: SharedString,
+    pub icon: Option<SharedString>,
+    pub level: MetalsStatusLevel,
+    pub tooltip: Option<SharedString>,
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MetalsStatus {
+    pub items: HashMap<MetalsStatusType, MetalsStatusItem>,
+    pub sync_by_document: HashMap<String, MetalsStatusItem>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MetalsStatusParams {
+    text: Option<String>,
+    level: Option<String>,
+    hide: Option<bool>,
+    tooltip: Option<String>,
+    command: Option<String>,
+    command_tooltip: Option<String>,
+    status_type: Option<MetalsStatusType>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct MetalsSyncStatusParams {
+    document: String,
+    status: String,
+    kind: Option<String>,
+    text: Option<String>,
+    tooltip: Option<String>,
+    command: Option<String>,
+}
+
+enum MetalsStatusNotification {}
+
+impl lsp::notification::Notification for MetalsStatusNotification {
+    type Params = MetalsStatusParams;
+    const METHOD: &'static str = "metals/status";
+}
+
+enum MetalsSyncStatusNotification {}
+
+impl lsp::notification::Notification for MetalsSyncStatusNotification {
+    type Params = MetalsSyncStatusParams;
+    const METHOD: &'static str = "metals/syncStatus";
+}
+
+pub enum MetalsDidFocusTextDocument {}
+
+impl lsp::notification::Notification for MetalsDidFocusTextDocument {
+    type Params = String;
+    const METHOD: &'static str = "metals/didFocusTextDocument";
+}
+
+fn split_codicons(text: &str) -> (String, Option<String>) {
+    let mut plain = String::with_capacity(text.len());
+    let mut first_icon = None;
+    let mut rest = text;
+    while let Some(start) = rest.find("$(") {
+        plain.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find(')') {
+            Some(end) => {
+                first_icon.get_or_insert_with(|| after[..end].to_owned());
+                rest = &after[end + 1..];
+            }
+            None => {
+                plain.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    plain.push_str(rest);
+    (plain.trim().to_owned(), first_icon)
+}
+
+fn status_item(
+    text: &str,
+    level: MetalsStatusLevel,
+    tooltip: Option<String>,
+    command: Option<String>,
+) -> Option<MetalsStatusItem> {
+    let (text, icon) = split_codicons(text);
+    if text.is_empty() && icon.is_none() {
+        return None;
+    }
+    Some(MetalsStatusItem {
+        text: text.into(),
+        icon: icon.map(SharedString::from),
+        level,
+        tooltip: tooltip
+            .map(|tooltip| tooltip.trim().to_owned())
+            .filter(|tooltip| !tooltip.is_empty())
+            .map(SharedString::from),
+        command: command.filter(|command| !command.is_empty()),
+    })
+}
+
+impl MetalsStatus {
+    fn apply_status(&mut self, params: MetalsStatusParams) {
+        let status_type = params.status_type.unwrap_or(MetalsStatusType::Metals);
+        let item = if params.hide == Some(true) {
+            None
+        } else {
+            status_item(
+                params.text.as_deref().unwrap_or_default(),
+                MetalsStatusLevel::parse(params.level.as_deref()),
+                params.tooltip.or(params.command_tooltip),
+                params.command,
+            )
+        };
+        match item {
+            Some(item) => {
+                self.items.insert(status_type, item);
+            }
+            None => {
+                self.items.remove(&status_type);
+            }
+        }
+    }
+
+    fn apply_sync_status(&mut self, params: MetalsSyncStatusParams) {
+        let item = if params.status == "hidden" {
+            None
+        } else {
+            status_item(
+                params.text.as_deref().unwrap_or(params.status.as_str()),
+                MetalsStatusLevel::parse(params.kind.as_deref()),
+                params.tooltip,
+                params.command,
+            )
+        };
+        match item {
+            Some(item) => {
+                self.sync_by_document.insert(params.document, item);
+            }
+            None => {
+                self.sync_by_document.remove(&params.document);
+            }
+        }
+    }
+}
+
+pub fn register_notifications(lsp_store: WeakEntity<LspStore>, language_server: &LanguageServer) {
+    if language_server.name() != METALS_NAME {
+        return;
+    }
+    let server_id = language_server.server_id();
+
+    language_server
+        .on_notification::<MetalsStatusNotification, _>({
+            let lsp_store = lsp_store.clone();
+            move |params, cx| {
+                lsp_store
+                    .update(cx, |lsp_store, cx| {
+                        lsp_store
+                            .metals_statuses
+                            .entry(server_id)
+                            .or_default()
+                            .apply_status(params);
+                        cx.emit(LspStoreEvent::MetalsStatusChanged(server_id));
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+
+    language_server
+        .on_notification::<MetalsSyncStatusNotification, _>(move |params, cx| {
+            lsp_store
+                .update(cx, |lsp_store, cx| {
+                    lsp_store
+                        .metals_statuses
+                        .entry(server_id)
+                        .or_default()
+                        .apply_sync_status(params);
+                    cx.emit(LspStoreEvent::MetalsStatusChanged(server_id));
+                })
+                .ok();
+        })
+        .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codicons_are_split_from_the_text() {
+        assert_eq!(
+            split_codicons("$(sync~spin) Syncing"),
+            ("Syncing".to_owned(), Some("sync~spin".to_owned()))
+        );
+        assert_eq!(
+            split_codicons("hello_0e5ba4fdf8 "),
+            ("hello_0e5ba4fdf8".to_owned(), None)
+        );
+        assert_eq!(split_codicons("broken $(icon"), ("broken $(icon".to_owned(), None));
+    }
+
+    #[test]
+    fn statuses_are_kept_per_type_and_removed_when_hidden() {
+        let mut status = MetalsStatus::default();
+        status.apply_status(
+            serde_json::from_value(serde_json::json!({
+                "text": "hello_0e5ba4fdf8 ",
+                "level": "info",
+                "show": true,
+                "tooltip": "No errors for the build target.",
+                "command": "doctor-run",
+                "statusType": "module"
+            }))
+            .unwrap(),
+        );
+        status.apply_status(
+            serde_json::from_value(serde_json::json!({ "text": "importing...", "level": "warn" }))
+                .unwrap(),
+        );
+        let module = &status.items[&MetalsStatusType::Module];
+        assert_eq!(module.text.as_ref(), "hello_0e5ba4fdf8");
+        assert_eq!(module.command.as_deref(), Some("doctor-run"));
+        assert_eq!(
+            status.items[&MetalsStatusType::Metals].level,
+            MetalsStatusLevel::Warning
+        );
+
+        status.apply_status(
+            serde_json::from_value(serde_json::json!({ "text": "", "hide": true })).unwrap(),
+        );
+        assert!(!status.items.contains_key(&MetalsStatusType::Metals));
+        assert!(status.items.contains_key(&MetalsStatusType::Module));
+    }
+
+    #[test]
+    fn sync_status_is_kept_per_document() {
+        let mut status = MetalsStatus::default();
+        let synced = serde_json::json!({
+            "document": "file:///p/A.scala",
+            "status": "synced",
+            "kind": "info",
+            "text": "$(check) Synced",
+            "tooltip": "Document is synced with build server. Click to sync again.\n",
+            "command": "metals.sync-file"
+        });
+        status.apply_sync_status(serde_json::from_value(synced).unwrap());
+        let item = &status.sync_by_document["file:///p/A.scala"];
+        assert_eq!(item.text.as_ref(), "Synced");
+        assert_eq!(item.icon.as_deref(), Some("check"));
+        assert_eq!(
+            item.tooltip.as_deref(),
+            Some("Document is synced with build server. Click to sync again.")
+        );
+
+        status.apply_sync_status(
+            serde_json::from_value(
+                serde_json::json!({ "document": "file:///p/A.scala", "status": "hidden" }),
+            )
+            .unwrap(),
+        );
+        assert!(status.sync_by_document.is_empty());
+    }
+}
