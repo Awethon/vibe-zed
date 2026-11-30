@@ -1,0 +1,13 @@
+name = "HOCON"
+grammar = "hocon"
+path_suffixes = ["conf", "hocon"]
+line_comments = ["# ", "// "]
+autoclose_before = ",]})"
+brackets = [
+    { start = "{", end = "}", close = true, surround = true, newline = true },
+    { start = "[", end = "]", close = true, surround = true, newline = true },
+    { start = "(", end = ")", close = true, surround = true, newline = false },
+    { start = "\"", end = "\"", close = true, surround = true, newline = false, not_in = ["string"] },
+]
+tab_size = 2
+word_characters = ["-"]

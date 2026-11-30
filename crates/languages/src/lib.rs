@@ -192,6 +192,10 @@ pub fn init(languages: Arc<LanguageRegistry>, fs: Arc<dyn Fs>, node: NodeRuntime
             ..Default::default()
         },
         LanguageInfo {
+            name: "hocon",
+            ..Default::default()
+        },
+        LanguageInfo {
             name: "jsdoc",
             adapters: vec![typescript_lsp_adapter.clone(), vtsls_adapter.clone()],
             ..Default::default()
@@ -393,6 +397,13 @@ fn load_config(name: &str) -> LanguageConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scala_and_hocon_queries_load() {
+        super::language("scala", tree_sitter_scala::LANGUAGE.into());
+        super::language("hocon", tree_sitter_hocon::LANGUAGE.into());
+        assert!(!crate::scala::semantic_token_rules().rules.is_empty());
+    }
+
     use gpui::App;
     use language::{File, LanguageRegistry, TestFile};
     use settings::SettingsStore;

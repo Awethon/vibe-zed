@@ -1150,6 +1150,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brokk-tree-sitter-hocon"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93fd2563610d969efaac9585e3b8b7fd101cfa7fd7bf7af227e59e3daac021f1"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "bstr"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5187,6 +5197,7 @@ name = "grammars"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "brokk-tree-sitter-hocon",
  "language_core",
  "rust-embed",
  "tree-sitter",
@@ -6810,6 +6821,7 @@ dependencies = [
  "async-tar",
  "async-trait",
  "async_zip",
+ "brokk-tree-sitter-hocon",
  "chrono",
  "collections",
  "fs",
@@ -6857,6 +6869,7 @@ dependencies = [
  "tree-sitter-go",
  "tree-sitter-python",
  "tree-sitter-rust",
+ "tree-sitter-scala",
  "tree-sitter-typescript",
  "unindent",
  "url",

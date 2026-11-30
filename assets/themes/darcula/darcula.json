@@ -141,6 +141,9 @@
             "font_style": null,
             "font_weight": 100
           },
+          "property.key": {
+            "color": "#ffc66d"
+          },
           "property": {
             "color": "#a9b7c6",
             "font_style": null,
