@@ -1380,6 +1380,9 @@ impl Project {
             });
 
             cx.subscribe(&lsp_store, Self::on_lsp_store_event).detach();
+            dap_store.update(cx, |dap_store, _| {
+                dap_store.set_lsp_store(lsp_store.downgrade())
+            });
 
             Self {
                 buffer_ordered_messages_tx: tx,

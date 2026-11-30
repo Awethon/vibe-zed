@@ -40,6 +40,12 @@ pub trait DapDelegate: Send + Sync + 'static {
     async fn read_text_file(&self, path: &RelPath) -> Result<String>;
     async fn shell_env(&self) -> collections::HashMap<String, String>;
     fn is_headless(&self) -> bool;
+    async fn execute_language_server_command(
+        &self,
+        language_server_name: &str,
+        command: String,
+        arguments: Vec<serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>>;
 }
 
 #[derive(

@@ -12104,6 +12104,20 @@ impl LspStore {
         });
     }
 
+    pub fn running_language_servers_for_worktree(
+        &self,
+        worktree_id: WorktreeId,
+    ) -> Vec<Arc<LanguageServer>> {
+        self.as_local()
+            .map(|local| {
+                local
+                    .language_servers_for_worktree(worktree_id)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn language_server_for_id(&self, id: LanguageServerId) -> Option<Arc<LanguageServer>> {
         self.as_local()?.language_server_for_id(id)
     }

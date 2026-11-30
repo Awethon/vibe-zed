@@ -7,7 +7,7 @@ use super::{
 use remote::Interactive;
 
 use crate::{
-    InlayHint, InlayHintLabel, ProjectEnvironment, ResolveState,
+    InlayHint, InlayHintLabel, LspStore, ProjectEnvironment, ResolveState,
     debugger::session::SessionQuirks,
     project_settings::{DapBinary, ProjectSettings},
     worktree_store::WorktreeStore,
@@ -30,7 +30,10 @@ use futures::{
     channel::mpsc::{self, UnboundedSender},
     future::{Shared, join_all},
 };
-use gpui::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, TaskExt};
+use gpui::{
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, TaskExt,
+    WeakEntity,
+};
 use http_client::HttpClient;
 use language::{Buffer, LanguageToolchainStore};
 use node_runtime::NodeRuntime;
@@ -81,6 +84,7 @@ pub struct LocalDapStore {
     environment: Entity<ProjectEnvironment>,
     toolchain_store: Arc<dyn LanguageToolchainStore>,
     is_headless: bool,
+    lsp_store: Option<WeakEntity<LspStore>>,
 }
 
 pub struct RemoteDapStore {
@@ -149,6 +153,7 @@ impl DapStore {
             node_runtime,
             toolchain_store,
             is_headless,
+            lsp_store: None,
         });
 
         Self::new(mode, breakpoint_store, worktree_store, fs, cx)
@@ -633,6 +638,12 @@ impl DapStore {
         Ok(())
     }
 
+    pub fn set_lsp_store(&mut self, lsp_store: WeakEntity<LspStore>) {
+        if let DapStoreMode::Local(local_store) = &mut self.mode {
+            local_store.lsp_store = Some(lsp_store);
+        }
+    }
+
     fn delegate(
         &self,
         worktree: &Entity<Worktree>,
@@ -642,6 +653,17 @@ impl DapStore {
         let Some(local_store) = self.as_local() else {
             unimplemented!("Starting session on remote side");
         };
+        let worktree_id = worktree.read(cx).id();
+        let language_servers = local_store
+            .lsp_store
+            .as_ref()
+            .and_then(|lsp_store| lsp_store.upgrade())
+            .map(|lsp_store| {
+                lsp_store
+                    .read(cx)
+                    .running_language_servers_for_worktree(worktree_id)
+            })
+            .unwrap_or_default();
 
         Arc::new(DapAdapterDelegate::new(
             local_store.fs.clone(),
@@ -654,6 +676,7 @@ impl DapStore {
                 .environment
                 .update(cx, |env, cx| env.worktree_environment(worktree.clone(), cx)),
             local_store.is_headless,
+            language_servers,
         ))
     }
 
@@ -983,6 +1006,7 @@ pub struct DapAdapterDelegate {
     toolchain_store: Arc<dyn LanguageToolchainStore>,
     load_shell_env_task: Shared<Task<Option<HashMap<String, String>>>>,
     is_headless: bool,
+    language_servers: Vec<Arc<lsp::LanguageServer>>,
 }
 
 impl DapAdapterDelegate {
@@ -995,6 +1019,7 @@ impl DapAdapterDelegate {
         toolchain_store: Arc<dyn LanguageToolchainStore>,
         load_shell_env_task: Shared<Task<Option<HashMap<String, String>>>>,
         is_headless: bool,
+        language_servers: Vec<Arc<lsp::LanguageServer>>,
     ) -> Self {
         Self {
             fs,
@@ -1005,6 +1030,7 @@ impl DapAdapterDelegate {
             toolchain_store,
             load_shell_env_task,
             is_headless,
+            language_servers,
         }
     }
 }
@@ -1071,5 +1097,31 @@ impl dap::adapters::DapDelegate for DapAdapterDelegate {
 
     fn is_headless(&self) -> bool {
         self.is_headless
+    }
+
+    async fn execute_language_server_command(
+        &self,
+        language_server_name: &str,
+        command: String,
+        arguments: Vec<serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>> {
+        let language_server = self
+            .language_servers
+            .iter()
+            .find(|server| server.name().0 == language_server_name)
+            .with_context(|| {
+                format!("the {language_server_name} language server is not running in this worktree")
+            })?;
+        language_server
+            .request::<lsp::request::ExecuteCommand>(
+                lsp::ExecuteCommandParams {
+                    command,
+                    arguments,
+                    ..Default::default()
+                },
+                lsp::DEFAULT_LSP_REQUEST_TIMEOUT,
+            )
+            .await
+            .into_response()
     }
 }

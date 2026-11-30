@@ -100,5 +100,14 @@ mod test_mocks {
         fn is_headless(&self) -> bool {
             false
         }
+
+        async fn execute_language_server_command(
+            &self,
+            _language_server_name: &str,
+            _command: String,
+            _arguments: Vec<serde_json::Value>,
+        ) -> Result<Option<serde_json::Value>> {
+            anyhow::bail!("Not needed for tests")
+        }
     }
 }
