@@ -275,3 +275,10 @@
 
 ((type_identifier) @type.builtin
   (#any-of? @type.builtin "Int" "Long" "Short" "Byte" "Char" "Float" "Double" "Boolean" "Unit"))
+
+(context_bound
+  type: (type_identifier) @type.parameter)
+
+(context_bound
+  type: (generic_type
+    type: (type_identifier) @type.parameter))

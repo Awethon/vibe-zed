@@ -489,6 +489,43 @@ impl LspAdapter for MetalsLspAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Hsla;
+    use rope::Rope;
+    use theme::SyntaxTheme;
+
+    const HIGHLIGHT_NAMES: [&str; 6] = [
+        "type",
+        "type.builtin",
+        "type.parameter",
+        "variable",
+        "property",
+        "function",
+    ];
+
+    fn highlight_at(source: &str, needle: &str) -> Option<&'static str> {
+        let language = crate::language("scala", tree_sitter_scala::LANGUAGE.into());
+        let theme = SyntaxTheme::new_test(HIGHLIGHT_NAMES.map(|name| (name, Hsla::default())));
+        language.set_theme(&theme);
+        let grammar = language.grammar().unwrap();
+        let offset = source.find(needle).unwrap();
+        let (_, highlight_id) = language
+            .highlight_text(&Rope::from(source), 0..source.len())
+            .into_iter()
+            .find(|(range, _)| range.contains(&offset))?;
+        HIGHLIGHT_NAMES
+            .into_iter()
+            .find(|name| grammar.highlight_id_for_name(name) == Some(highlight_id))
+    }
+
+    #[test]
+    fn primitive_types_and_context_bounds_are_highlighted_like_intellij() {
+        let method = "object A {\n  def f(bytes: Array[Byte]): Int = 1\n}\n";
+        let lambda = "object A {\n  val f = (_: Array[Byte]) => 1\n}\n";
+        let bound = "object A {\n  def f[F[_]: MonadThrow]: Int = 1\n}\n";
+        assert_eq!(highlight_at(method, "Byte"), Some("type.builtin"));
+        assert_eq!(highlight_at(lambda, "Byte"), Some("type.builtin"));
+        assert_eq!(highlight_at(bound, "MonadThrow"), Some("type.parameter"));
+    }
 
     #[test]
     fn run_and_debug_lenses_become_debug_scenarios() {
