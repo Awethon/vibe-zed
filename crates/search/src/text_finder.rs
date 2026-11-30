@@ -16,11 +16,13 @@ use picker::Picker;
 use project::ProjectPath;
 use settings::SeedQuerySetting;
 use text::Anchor;
-use ui::Window;
+use ui::{Pixels, Window, px, rems};
 use workspace::{DismissDecision, ItemHandle, ModalView, Workspace, WorkspaceDb, WorkspaceId};
 
 mod delegate;
+mod header;
 mod render;
+mod scope;
 use delegate::{Delegate, matches_to_multibuffer};
 use util::ResultExt as _;
 
@@ -29,13 +31,109 @@ use crate::{
     text_finder::delegate::PopulateProjectSearch,
 };
 
-actions!(text_finder, [ToProjectSearch, Fold, Unfold, ToggleFoldAll]);
+actions!(text_finder, [ToProjectSearch]);
 
 pub struct TextFinder {
     picker: Entity<Picker<Delegate>>,
     workspace_id: Option<WorkspaceId>,
     _subscription: Subscription,
+    _file_mask_subscription: Option<Subscription>,
+    open_results_in_new_tab: bool,
 }
+
+const QUERY_MAX_LINES: usize = 5;
+const POPUP_MAX_WIDTH: Pixels = px(1100.);
+const POPUP_VIEWPORT_WIDTH_FRACTION: f32 = 0.7;
+const POPUP_MAX_HEIGHT: Pixels = px(960.);
+const POPUP_VIEWPORT_HEIGHT_FRACTION: f32 = 0.85;
+const RESULTS_HEIGHT: Pixels = px(400.);
+pub(crate) const FOOTER_HEIGHT_REMS: f32 = 2.75;
+const MODAL_LAYER_TOP_OFFSET_REMS: f32 = 5.;
+
+pub(crate) fn popup_width(window: &Window) -> Pixels {
+    (window.viewport_size().width * POPUP_VIEWPORT_WIDTH_FRACTION).min(POPUP_MAX_WIDTH)
+}
+
+pub(crate) fn popup_height(window: &Window) -> Pixels {
+    (window.viewport_size().height * POPUP_VIEWPORT_HEIGHT_FRACTION).min(POPUP_MAX_HEIGHT)
+}
+
+pub(crate) fn popup_top_margin(window: &Window) -> Pixels {
+    ((window.viewport_size().height - popup_height(window)) / 2.
+        - window.rem_size() * MODAL_LAYER_TOP_OFFSET_REMS)
+        .max(px(0.))
+}
+
+pub(crate) fn scope_path(root_name: &str, relative: &str, full_paths: bool) -> String {
+    if full_paths && !root_name.is_empty() {
+        if relative.is_empty() {
+            root_name.to_string()
+        } else {
+            format!("{root_name}/{relative}")
+        }
+    } else {
+        relative.to_string()
+    }
+}
+
+fn collect_scope_inputs(workspace: &Workspace, cx: &App) -> scope::ScopeInputs {
+    let project = workspace.project().read(cx);
+    let full_paths = project.visible_worktrees(cx).count() > 1;
+    let to_scope_path = |project_path: &ProjectPath| {
+        let root_name = project
+            .worktree_for_id(project_path.worktree_id, cx)
+            .map(|worktree| worktree.read(cx).root_name().as_unix_str().to_string())
+            .unwrap_or_default();
+        scope_path(&root_name, project_path.path.as_unix_str(), full_paths)
+    };
+    let current_file = workspace
+        .active_item(cx)
+        .and_then(|item| item.project_path(cx))
+        .map(|project_path| to_scope_path(&project_path));
+    let recent_files = workspace
+        .recent_navigation_history(Some(MAX_RECENT_FILES), cx)
+        .into_iter()
+        .map(|(project_path, _)| to_scope_path(&project_path))
+        .collect();
+    let changed_files = project
+        .git_store()
+        .read(cx)
+        .repositories()
+        .values()
+        .flat_map(|repository| {
+            let repository = repository.read(cx);
+            repository
+                .cached_status()
+                .filter_map(|entry| repository.repo_path_to_project_path(&entry.repo_path, cx))
+                .collect::<Vec<_>>()
+        })
+        .map(|project_path| to_scope_path(&project_path))
+        .collect();
+    let mut module_directories = Vec::new();
+    for worktree in project.visible_worktrees(cx) {
+        let worktree = worktree.read(cx);
+        let root_name = worktree.root_name().as_unix_str().to_string();
+        for entry in worktree.directories(false, 0) {
+            let path = entry.path.as_unix_str();
+            if path.ends_with("src/main") || path.ends_with("src/test") {
+                module_directories.push(scope_path(&root_name, path, full_paths));
+            }
+        }
+    }
+    let directories = current_file
+        .as_deref()
+        .map(scope::ancestor_directories)
+        .unwrap_or_default();
+    scope::ScopeInputs {
+        modules: scope::module_roots(module_directories.iter().map(String::as_str)),
+        directories,
+        current_file,
+        recent_files,
+        changed_files,
+    }
+}
+
+const MAX_RECENT_FILES: usize = 50;
 
 /// Persists the query and active filters of the just-closed Text Finder in the per-project
 /// database, keyed by workspace so the search is restored only for the project it was run in
@@ -182,6 +280,7 @@ impl TextFinder {
         let project_search_view = self.project_search_view(cx);
         let query = picker.read(cx).delegate.active_query.clone();
         let search_options = picker.read(cx).delegate.search_options;
+        let replace_previous_results = !self.open_results_in_new_tab;
 
         cx.spawn_in(window, async move |this, cx| {
             let search_stream = connected_task.unwrap_or(gpui::Task::ready(None)).await;
@@ -197,6 +296,16 @@ impl TextFinder {
             this.update(cx, |_, cx| cx.emit(DismissEvent)).log_err();
             workspace
                 .update_in(cx, |workspace, window, cx| {
+                    if replace_previous_results {
+                        let previous_results = workspace
+                            .items_of_type::<ProjectSearchView>(cx)
+                            .map(|view| view.entity_id())
+                            .filter(|id| *id != project_search_view.entity_id())
+                            .collect::<Vec<_>>();
+                        for id in previous_results {
+                            remove_project_search_tab(id, workspace, window, cx);
+                        }
+                    }
                     workspace.add_item_to_active_pane(
                         Box::new(project_search_view.clone()),
                         None,
@@ -257,24 +366,6 @@ impl TextFinder {
         cx: &mut Context<Self>,
     ) {
         self.open_in_split(workspace::SplitDirection::Down, window, cx);
-    }
-
-    fn fold(&mut self, _: &Fold, _window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.update(cx, |picker, cx| {
-            picker.delegate.set_selected_group_collapsed(true, cx);
-        });
-    }
-
-    fn unfold(&mut self, _: &Unfold, _window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.update(cx, |picker, cx| {
-            picker.delegate.set_selected_group_collapsed(false, cx);
-        });
-    }
-
-    fn toggle_fold_all(&mut self, _: &ToggleFoldAll, _window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.update(cx, |picker, cx| {
-            picker.delegate.toggle_all_collapsed(cx);
-        });
     }
 
     fn open_in_split(
@@ -396,13 +487,17 @@ impl TextFinder {
         cx: &mut Context<Workspace>,
     ) -> Task<()> {
         cx.spawn_in(window, async move |workspace, cx| {
-            let Ok(delegate_task) = workspace.update_in(cx, |workspace, window, cx| {
-                Delegate::new(workspace, window, cx)
-            }) else {
+            let Ok((delegate_task, scope_inputs)) =
+                workspace.update_in(cx, |workspace, window, cx| {
+                    let scope_inputs = collect_scope_inputs(workspace, cx);
+                    (Delegate::new(workspace, window, cx), scope_inputs)
+                })
+            else {
                 return;
             };
 
-            let delegate = delegate_task.await;
+            let mut delegate = delegate_task.await;
+            delegate.set_scope_inputs(scope_inputs);
             workspace
                 .update_in(cx, |workspace, window, cx| {
                     let workspace_id = workspace.database_id();
@@ -424,22 +519,58 @@ impl TextFinder {
         let project = delegate.project(cx).clone();
         let languages = project.read(cx).languages().clone();
         let preview = picker_preview::editor_preview(project, window, cx);
-        let query_editor = cx.new(|cx| Editor::single_line(window, cx));
+        let query_editor = cx.new(|cx| {
+            let mut editor = Editor::auto_height(1, QUERY_MAX_LINES, window, cx);
+            editor.set_show_gutter(false, cx);
+            editor
+        });
         let erased_query_editor = query_editor.update(cx, |editor, cx| editor.erased(cx));
+        let file_mask_editor = cx.new(|cx| {
+            let mut editor = Editor::single_line(window, cx);
+            editor.set_placeholder_text("*.scala", window, cx);
+            editor
+        });
+        let base_rem = window.rem_size();
+        let picker_height = popup_height(window) - base_rem * FOOTER_HEIGHT_REMS;
+        let preview_fraction = (picker_height - RESULTS_HEIGHT) / window.viewport_size().height;
         let picker = cx.new(|cx| {
-            Picker::list_with_preview_and_query_editor(
+            let mut picker = Picker::list_with_preview_and_query_editor(
                 delegate,
                 preview,
                 erased_query_editor,
                 window,
                 cx,
             )
+            .embedded()
+            .initial_width(rems(popup_width(window) / base_rem))
+            .preview_shape(rems(picker_height / base_rem), preview_fraction);
+            picker.set_preview_layout(picker::PreviewLayout::Below, window, cx);
+            picker
         });
+        let mask_picker = picker.downgrade();
+        let file_mask_subscription = cx.subscribe_in(
+            &file_mask_editor,
+            window,
+            move |_, mask_editor, event: &editor::EditorEvent, window, cx| {
+                if matches!(event, editor::EditorEvent::BufferEdited) {
+                    let mask = mask_editor.read(cx).text(cx);
+                    mask_picker
+                        .update(cx, |picker, cx| {
+                            picker.delegate.scope.file_mask = mask;
+                            if picker.delegate.scope.file_mask_enabled {
+                                picker.refresh(window, cx);
+                            }
+                        })
+                        .ok();
+                }
+            },
+        );
         let picker_weak = picker.downgrade();
         let picker_focus_handle = picker.focus_handle(cx);
         picker.update(cx, |picker, cx| {
             picker.delegate.focus_handle = picker_focus_handle.clone();
             picker.delegate.query_editor = Some(query_editor);
+            picker.delegate.file_mask_editor = Some(file_mask_editor);
             picker.delegate.hook_up_any_ongoing_search(picker_weak, cx);
             if let Some(seed_query) = seed_query {
                 // Restore filters before seeding the query so the initial search runs with them.
@@ -478,6 +609,8 @@ impl TextFinder {
             picker,
             workspace_id,
             _subscription: subscription,
+            _file_mask_subscription: Some(file_mask_subscription),
+            open_results_in_new_tab: false,
         }
     }
 

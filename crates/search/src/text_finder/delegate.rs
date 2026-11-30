@@ -29,11 +29,10 @@ use std::{ops::Range, time::Duration};
 
 use collections::{HashMap, HashSet};
 use editor::{Editor, MultiBufferSnapshot, PathKey, multibuffer_context_lines};
-use file_icons::FileIcons;
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, AppContext, AsyncApp, ClickEvent, DismissEvent, EntityId, HighlightStyle,
-    Modifiers, StyledText, Task, TextStyle, prelude::*,
+    AnyElement, App, AppContext, AsyncApp, DismissEvent, EntityId, HighlightStyle, StyledText,
+    Task, TextStyle, prelude::*,
 };
 use gpui::{Entity, FocusHandle, WeakEntity};
 use language::{Buffer, Language, LanguageAwareStyling};
@@ -44,19 +43,17 @@ use settings::Settings;
 use smol::future::yield_now;
 use text::Anchor;
 use theme_settings::ThemeSettings;
-use ui::{
-    Disclosure, Divider, FluentBuilder, ListItem, ListItemSpacing, Toggleable, Tooltip, prelude::*,
-    text_for_keystroke,
-};
+use ui::{FluentBuilder, ListItem, ListItemSpacing, Toggleable, prelude::*};
 use util::ResultExt;
 use workspace::SplitDirection;
 use workspace::Workspace;
-use workspace::item::ItemSettings;
 use workspace::pane::Pane;
 
-use super::{Fold, SearchMatch, Unfold};
+use super::SearchMatch;
+use super::scope::{ContextFilter, ScopeInputs, ScopeState, scope_globs};
 use crate::project_search::{ActiveSettings, ProjectSearch};
-use crate::{ProjectSearchView, SearchOption, SearchOptions};
+use crate::{ProjectSearchView, SearchOptions};
+use util::paths::PathMatcher;
 
 pub struct Delegate {
     pub(crate) project_search_view: Entity<ProjectSearchView>,
@@ -87,9 +84,11 @@ pub struct Delegate {
     /// [`Delegate::rebuild_entries`].
     pub(crate) max_line_number: u32,
     pub(crate) selected_matches: Vec<SelectedMatch>,
-    pub(crate) collapsed_paths: HashSet<ProjectPath>,
     pub(crate) query_editor: Option<Entity<Editor>>,
     pub(crate) regex_language: Option<Arc<Language>>,
+    pub(crate) scope: ScopeState,
+    pub(crate) scope_inputs: ScopeInputs,
+    pub(crate) file_mask_editor: Option<Entity<Editor>>,
 }
 
 /// Wrapper with Eq is path + range equality
@@ -111,9 +110,7 @@ impl PartialEq<SearchMatch> for SelectedMatch {
 }
 
 pub(crate) enum Entry {
-    Header(ProjectPath),
     Match(usize),
-    Separator,
 }
 
 async fn get_ongoing_search(
@@ -328,9 +325,11 @@ impl Delegate {
                 unique_files: HashSet::default(),
                 max_line_number: 0,
                 selected_matches: Vec::new(),
-                collapsed_paths: HashSet::default(),
                 query_editor: None,
                 regex_language: None,
+                scope: ScopeState::default(),
+                scope_inputs: ScopeInputs::default(),
+                file_mask_editor: None,
             });
 
             this
@@ -356,6 +355,23 @@ impl Delegate {
         cx.spawn(async move |_, cx| Self::new_from_project_search(project_search, cx).await)
     }
 
+    pub(crate) fn set_scope_inputs(&mut self, inputs: ScopeInputs) {
+        self.scope.directory = inputs.directories.first().cloned();
+        self.scope.module = inputs
+            .current_file
+            .as_ref()
+            .and_then(|file| {
+                inputs
+                    .modules
+                    .iter()
+                    .filter(|module| file.starts_with(&format!("{module}/")))
+                    .max_by_key(|module| module.len())
+                    .cloned()
+            })
+            .or_else(|| inputs.modules.first().cloned());
+        self.scope_inputs = inputs;
+    }
+
     pub(crate) fn project<'a>(&self, cx: &'a App) -> &'a Entity<Project> {
         &self.project_search_view.read(cx).entity.read(cx).project
     }
@@ -373,20 +389,7 @@ impl Delegate {
             _ => None,
         };
 
-        let mut entries = Vec::with_capacity(self.matches.len());
-        let mut last_path: Option<&ProjectPath> = None;
-        for (match_index, search_match) in self.matches.iter().enumerate() {
-            if last_path != Some(&search_match.path) {
-                if last_path.is_some() {
-                    entries.push(Entry::Separator);
-                }
-                entries.push(Entry::Header(search_match.path.clone()));
-                last_path = Some(&search_match.path);
-            }
-            if !self.collapsed_paths.contains(&search_match.path) {
-                entries.push(Entry::Match(match_index));
-            }
-        }
+        let entries = (0..self.matches.len()).map(Entry::Match).collect();
         self.entries = entries;
         self.max_line_number = self
             .matches
@@ -411,65 +414,6 @@ impl Delegate {
             .position(|entry| matches!(entry, Entry::Match(_)))
     }
 
-    pub(crate) fn toggle_group_collapsed(&mut self, path: &ProjectPath) {
-        if !self.collapsed_paths.remove(path) {
-            self.collapsed_paths.insert(path.clone());
-        }
-        self.rebuild_entries();
-    }
-
-    pub(crate) fn set_selected_group_collapsed(
-        &mut self,
-        collapsed: bool,
-        cx: &mut Context<Picker<Self>>,
-    ) {
-        let path = match self.entries.get(self.selected_index) {
-            Some(Entry::Match(match_index)) => self
-                .matches
-                .get(*match_index)
-                .map(|search_match| search_match.path.clone()),
-            Some(Entry::Header(path)) => Some(path.clone()),
-            Some(Entry::Separator) | None => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-        if collapsed == self.collapsed_paths.contains(&path) {
-            return;
-        }
-
-        self.toggle_group_collapsed(&path);
-
-        if let Some(index) = self.entries.iter().position(|entry| match entry {
-            Entry::Header(header_path) => collapsed && *header_path == path,
-            Entry::Match(match_index) => {
-                !collapsed
-                    && self
-                        .matches
-                        .get(*match_index)
-                        .is_some_and(|search_match| search_match.path == path)
-            }
-            Entry::Separator => false,
-        }) {
-            self.selected_index = index;
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_all_collapsed(&mut self, cx: &mut Context<Picker<Self>>) {
-        if self.collapsed_paths.is_empty() {
-            self.collapsed_paths = self
-                .matches
-                .iter()
-                .map(|search_match| search_match.path.clone())
-                .collect();
-        } else {
-            self.collapsed_paths.clear();
-        }
-        self.rebuild_entries();
-        cx.notify();
-    }
-
     fn selected_search_match(&self) -> Option<&SearchMatch> {
         self.search_match_for_entry(self.selected_index)
     }
@@ -477,7 +421,6 @@ impl Delegate {
     fn search_match_for_entry(&self, ix: usize) -> Option<&SearchMatch> {
         match self.entries.get(ix)? {
             Entry::Match(match_index) => self.matches.get(*match_index),
-            Entry::Header(_) | Entry::Separator => None,
         }
     }
 
@@ -620,7 +563,6 @@ impl Delegate {
         self.matches.clear();
         self.entries.clear();
         self.unique_files.clear();
-        self.collapsed_paths.clear();
         self.selected_index = 0;
     }
 }
@@ -738,55 +680,21 @@ impl PickerDelegate for Delegate {
         "Search all files…".into()
     }
 
-    fn searchbar_trailer(
+    fn render_editor(
+        &self,
+        editor: &Arc<dyn picker::ErasedEditor>,
+        window: &mut Window,
+        cx: &mut Context<Picker<Self>>,
+    ) -> Option<Div> {
+        Some(self.render_find_header(editor, window, cx))
+    }
+
+    fn render_footer(
         &self,
         _window: &mut Window,
-        cx: &mut Context<Picker<Self>>,
+        _cx: &mut Context<Picker<Self>>,
     ) -> Option<AnyElement> {
-        let active = self.search_options;
-        let focus_handle = self.focus_handle.clone();
-        let picker = cx.entity();
-
-        let filter_buttons = [
-            SearchOption::CaseSensitive,
-            SearchOption::WholeWord,
-            SearchOption::Regex,
-            SearchOption::IncludeIgnored,
-        ]
-        .into_iter()
-        .map(|option| {
-            let options = option.as_options();
-            let action = option.to_toggle_action();
-            let label = option.label();
-            let focus_handle = focus_handle.clone();
-            let picker = picker.clone();
-
-            IconButton::new(
-                ("text-finder-search-option", option as usize),
-                option.icon(),
-            )
-            .icon_size(IconSize::Small)
-            .toggle_state(active.contains(options))
-            .tooltip(move |_window, cx| Tooltip::for_action_in(label, action, &focus_handle, cx))
-            .on_click(move |_, window, cx| {
-                picker.update(cx, |picker, cx| {
-                    toggle_search_option(picker, options, window, cx);
-                });
-            })
-        });
-
-        Some(
-            h_flex()
-                .gap_px()
-                .children(filter_buttons)
-                .child(Divider::vertical().ml_px().mr_0p5())
-                .children(picker::parts::project_scan_indicator(
-                    self.active_query.is_some(),
-                    self.project(cx),
-                    cx,
-                ))
-                .into_any_element(),
-        )
+        Some(div().into_any_element())
     }
 
     fn actions_menu(
@@ -830,8 +738,7 @@ impl PickerDelegate for Delegate {
     fn can_select(&self, ix: usize, _window: &mut Window, _cx: &mut Context<Picker<Self>>) -> bool {
         match self.entries.get(ix) {
             Some(Entry::Match(_)) => true,
-            Some(Entry::Header(path)) => self.collapsed_paths.contains(path),
-            Some(Entry::Separator) | None => false,
+            None => false,
         }
     }
 
@@ -1072,120 +979,17 @@ impl Delegate {
         cx: &mut Context<Picker<Self>>,
     ) -> Option<AnyElement> {
         match self.entries.get(ix)? {
-            Entry::Separator => Some(
-                div()
-                    .py(DynamicSpacing::Base04.rems(cx))
-                    .child(Divider::horizontal())
-                    .into_any_element(),
-            ),
-            Entry::Header(path) => {
-                let path_style = self.project(cx).read(cx).path_style(cx);
-                let file_name = path
+            Entry::Match(match_index) => {
+                let search_match = self.matches.get(*match_index)?;
+                let file_name = search_match
+                    .path
                     .path
                     .file_name()
                     .map(|name| name.to_string())
                     .unwrap_or_default();
-                let directory = path
-                    .path
-                    .parent()
-                    .map(|parent| parent.display(path_style))
-                    .map(SharedString::new)
-                    .unwrap_or_default();
-                let file_icon = ItemSettings::get_global(cx)
-                    .file_icons
-                    .then(|| FileIcons::get_icon(path.path.as_std_path(), cx))
-                    .flatten()
-                    .map(|icon| {
-                        Icon::from_path(icon)
-                            .color(Color::Muted)
-                            .size(IconSize::Small)
-                    });
-                let is_collapsed = self.collapsed_paths.contains(path);
-                let toggle_path = path.clone();
-                let tooltip_focus_handle = self.focus_handle.clone();
-
-                Some(
-                    div()
-                        .px_1()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .p_1()
-                                .gap_1p5()
-                                .rounded_sm()
-                                .when(selected, |this| {
-                                    this.bg(cx.theme().colors().ghost_element_selected)
-                                })
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(
-                                            Disclosure::new(
-                                                ("text-finder-fold", ix),
-                                                !is_collapsed,
-                                            )
-                                            .tooltip(move |_window, cx| {
-                                                let (label, action): (_, &dyn gpui::Action) =
-                                                    if is_collapsed {
-                                                        ("Unfold", &Unfold)
-                                                    } else {
-                                                        ("Fold", &Fold)
-                                                    };
-                                                Tooltip::with_meta_in(
-                                                    label,
-                                                    Some(action),
-                                                    format!(
-                                                        "{} to toggle all",
-                                                        text_for_keystroke(
-                                                            &Modifiers::alt(),
-                                                            "click",
-                                                            cx
-                                                        )
-                                                    ),
-                                                    &tooltip_focus_handle,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_click(
-                                                cx.listener(
-                                                    move |this, event: &ClickEvent, _window, cx| {
-                                                        if event.modifiers().alt {
-                                                            this.delegate.toggle_all_collapsed(cx);
-                                                        } else {
-                                                            this.delegate.toggle_group_collapsed(
-                                                                &toggle_path,
-                                                            );
-                                                            cx.notify();
-                                                        }
-                                                    },
-                                                ),
-                                            ),
-                                        )
-                                        .children(file_icon),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .child(Label::new(file_name).size(LabelSize::Small))
-                                        .when(!directory.is_empty(), |this| {
-                                            this.child(
-                                                Label::new(directory)
-                                                    .size(LabelSize::Small)
-                                                    .color(Color::Muted)
-                                                    .truncate_start(),
-                                            )
-                                        }),
-                                ),
-                        )
-                        .into_any_element(),
-                )
-            }
-            Entry::Match(match_index) => {
-                let search_match = self.matches.get(*match_index)?;
                 Some(
                     ListItem::new(ix)
-                        .spacing(ListItemSpacing::Sparse)
+                        .spacing(ListItemSpacing::Dense)
                         .inset(true)
                         .toggle_state(selected)
                         .when_some(checkbox, |this, checkbox| this.start_slot(checkbox))
@@ -1193,28 +997,22 @@ impl Delegate {
                             h_flex()
                                 .w_full()
                                 .min_w_0()
-                                .gap_2p5()
-                                .text_sm()
-                                .child(
-                                    h_flex()
-                                        .w(rems(
-                                            (self.max_line_number.max(1).ilog10() + 1) as f32 * 0.5,
-                                        ))
-                                        .justify_end()
-                                        .child(
-                                            Label::new(search_match.line_number.to_string()).color(
-                                                Color::Custom(
-                                                    cx.theme().colors().text_muted.opacity(0.5),
-                                                ),
-                                            ),
-                                        ),
-                                )
+                                .gap_4()
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .child(render_matched_line(search_match, cx)),
+                                )
+                                .child(
+                                    Label::new(format!("{file_name} {}", search_match.line_number))
+                                        .size(LabelSize::Small)
+                                        .color(if selected {
+                                            Color::Default
+                                        } else {
+                                            Color::Muted
+                                        }),
                                 ),
                         )
                         .into_any_element(),
@@ -1249,6 +1047,9 @@ async fn stream_results_to_picker(
     let cap = Search::MAX_SEARCH_RESULT_RANGES;
     let mut total_matches = 0;
 
+    let context_filter = picker
+        .read_with(cx, |picker, _| picker.delegate.scope.context_filter)
+        .unwrap_or_default();
     let mut clear_existing = matches!(imported_matches, ImportedMatches::No);
     while let Some(results) = results_stream.next().await {
         if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1263,7 +1064,11 @@ async fn stream_results_to_picker(
                 SearchResult::Buffer { buffer, ranges } => {
                     let remaining = cap.saturating_sub(total_matches + batch_matches.len());
                     let capped = ranges.len().min(remaining);
-                    let matches = Delegate::process_search_result(&buffer, &ranges[..capped], cx);
+                    let mut matches =
+                        Delegate::process_search_result(&buffer, &ranges[..capped], cx);
+                    if context_filter != ContextFilter::Anywhere {
+                        retain_matches_in_context(&mut matches, context_filter, &buffer, cx).await;
+                    }
                     batch_matches.extend(matches);
                     if capped < ranges.len() {
                         limit_reached = true;
@@ -1329,6 +1134,21 @@ async fn stream_results_to_picker(
     }
 
     None
+}
+
+async fn retain_matches_in_context(
+    matches: &mut Vec<SearchMatch>,
+    context_filter: ContextFilter,
+    buffer: &Entity<Buffer>,
+    cx: &mut AsyncApp,
+) {
+    let parsing_idle = buffer.read_with(cx, |buffer, _| buffer.parsing_idle());
+    parsing_idle.await;
+    let snapshot = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+    matches.retain(|search_match| {
+        let scope = snapshot.language_scope_at(search_match.range.start);
+        context_filter.allows(scope.as_ref().and_then(|scope| scope.override_name()))
+    });
 }
 
 /// Byte range around the match to render: a bounded slice of the matched line so rendering never scales with line length.
@@ -1452,25 +1272,21 @@ impl Delegate {
             return None;
         }
 
-        // Reuse the include/exclude filters configured on the shared project
-        // search view so the text finder respects them too.
-        let (files_to_include, files_to_exclude) =
-            self.project_search_view.read(cx).file_path_filters(cx);
-
-        // If the project contains multiple visible worktrees, we match the
-        // include/exclude patterns against full paths to allow them to be
-        // disambiguated. For single worktree projects we use worktree relative
-        // paths for convenience.
+        let globs = scope_globs(&self.scope, &self.scope_inputs)?;
+        let path_style = self.project(cx).read(cx).path_style(cx);
+        let files_to_include = PathMatcher::new(&globs.include, path_style).log_err()?;
+        let files_to_exclude = PathMatcher::new(&globs.exclude, path_style).log_err()?;
         let match_full_paths = self.project(cx).read(cx).visible_worktrees(cx).count() > 1;
-        let open_buffers = None;
-
-        self.search_options
+        let mut options = self.search_options;
+        options.remove(SearchOptions::WHOLE_WORD);
+        options.set(SearchOptions::INCLUDE_IGNORED, globs.include_ignored);
+        options
             .build_query(
                 query,
                 files_to_include,
                 files_to_exclude,
                 match_full_paths,
-                open_buffers,
+                None,
             )
             .log_err()
     }

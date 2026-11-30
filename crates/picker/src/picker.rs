@@ -1637,7 +1637,7 @@ impl<D: PickerDelegate> Picker<D> {
         self.set_preview_layout(next, window, cx);
     }
 
-    fn set_preview_layout(
+    pub fn set_preview_layout(
         &mut self,
         layout: preview::Layout,
         window: &mut Window,

@@ -111,6 +111,7 @@
   {
     "context": "Workspace",
     "bindings": {
+      "ctrl-shift-f": "text_finder::Toggle",
       "ctrl-shift-f12": "workspace::ToggleAllDocks",
       "ctrl-shift-r": ["pane::DeploySearch", { "replace_enabled": true }],
       "alt-shift-f10": "task::Spawn",
@@ -213,6 +214,18 @@
     "bindings": {
       "ctrl-alt-h": "call_hierarchy::ToggleDirection",
       "ctrl-k": null,
+    },
+  },
+  {
+    "context": "TextFinder || (TextFinder > Picker > Editor)",
+    "bindings": {
+      "ctrl-enter": "text_finder::ToProjectSearch",
+    },
+  },
+  {
+    "context": "Pane",
+    "bindings": {
+      "ctrl-shift-f": "text_finder::Toggle",
     },
   },
 ]
