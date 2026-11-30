@@ -3,7 +3,10 @@ use gpui::{SharedString, WeakEntity};
 use lsp::{LanguageServer, LanguageServerName};
 use serde::{Deserialize, Serialize};
 
-use crate::{LspStore, LspStoreEvent};
+use crate::{LanguageServerShowDocumentRequest, LspStore, LspStoreEvent};
+
+const GOTO_LOCATION_CLIENT_COMMAND: &str = "metals-goto-location";
+const MODEL_REFRESH_CLIENT_COMMAND: &str = "metals-model-refresh";
 
 pub const METALS_NAME: LanguageServerName = LanguageServerName::new_static("metals");
 
@@ -82,6 +85,17 @@ enum MetalsSyncStatusNotification {}
 impl lsp::notification::Notification for MetalsSyncStatusNotification {
     type Params = MetalsSyncStatusParams;
     const METHOD: &'static str = "metals/syncStatus";
+}
+
+enum MetalsExecuteClientCommand {}
+
+impl lsp::notification::Notification for MetalsExecuteClientCommand {
+    type Params = lsp::ExecuteCommandParams;
+    const METHOD: &'static str = "metals/executeClientCommand";
+}
+
+fn goto_location(arguments: &[serde_json::Value]) -> Option<lsp::Location> {
+    serde_json::from_value(arguments.first()?.clone()).ok()
 }
 
 pub enum MetalsDidFocusTextDocument {}
@@ -205,6 +219,41 @@ pub fn register_notifications(lsp_store: WeakEntity<LspStore>, language_server: 
         .detach();
 
     language_server
+        .on_notification::<MetalsExecuteClientCommand, _>({
+            let lsp_store = lsp_store.clone();
+            move |params, cx| {
+                lsp_store
+                    .update(cx, |lsp_store, cx| match params.command.as_str() {
+                        GOTO_LOCATION_CLIENT_COMMAND => {
+                            let Some(location) = goto_location(&params.arguments) else {
+                                log::warn!(
+                                    "Metals sent {GOTO_LOCATION_CLIENT_COMMAND} without a location"
+                                );
+                                return;
+                            };
+                            let (response_channel, _) = async_channel::bounded(1);
+                            cx.emit(LspStoreEvent::LanguageServerShowDocument(
+                                LanguageServerShowDocumentRequest {
+                                    uri: location.uri,
+                                    external: false,
+                                    take_focus: true,
+                                    selection: Some(location.range),
+                                    response_channel,
+                                },
+                            ));
+                        }
+                        MODEL_REFRESH_CLIENT_COMMAND => {
+                            lsp_store.refresh_code_lens(Some(server_id), cx);
+                            lsp_store.refresh_semantic_tokens(server_id, cx);
+                        }
+                        other => log::debug!("Metals client command {other} is not handled"),
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+
+    language_server
         .on_notification::<MetalsSyncStatusNotification, _>(move |params, cx| {
             lsp_store
                 .update(cx, |lsp_store, cx| {
@@ -225,6 +274,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn goto_location_reads_the_location_argument() {
+        let location = goto_location(&[serde_json::json!({
+            "uri": "file:///p/Base.scala",
+            "range": {
+                "start": { "line": 3, "character": 6 },
+                "end": { "line": 3, "character": 10 }
+            }
+        })])
+        .unwrap();
+        assert_eq!(location.uri.as_str(), "file:///p/Base.scala");
+        assert_eq!(location.range.start, lsp::Position::new(3, 6));
+        assert!(goto_location(&[]).is_none());
+    }
+
+    #[test]
     fn codicons_are_split_from_the_text() {
         assert_eq!(
             split_codicons("$(sync~spin) Syncing"),
@@ -234,7 +298,10 @@ mod tests {
             split_codicons("hello_0e5ba4fdf8 "),
             ("hello_0e5ba4fdf8".to_owned(), None)
         );
-        assert_eq!(split_codicons("broken $(icon"), ("broken $(icon".to_owned(), None));
+        assert_eq!(
+            split_codicons("broken $(icon"),
+            ("broken $(icon".to_owned(), None)
+        );
     }
 
     #[test]

@@ -1,8 +1,9 @@
-use editor::Editor;
+use editor::{Editor, actions::GoToSuperMethod};
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window, div,
 };
+use language::{Buffer, BufferSnapshot};
 use lsp::{LanguageServerId, Uri};
 use project::{
     LspStore,
@@ -28,6 +29,7 @@ const SYNC_FILE_CLIENT_COMMAND: &str = "metals.sync-file";
 const SYNC_FILE_SERVER_COMMAND: &str = "file-sync";
 const TOGGLE_LOGS_CLIENT_COMMAND: &str = "metals.toggle-logs";
 const CLIENT_COMMAND_PREFIX: &str = "metals.";
+const GOTO_SUPER_METHOD_SERVER_COMMAND: &str = "goto-super-method";
 
 struct FocusedDocument {
     server_id: LanguageServerId,
@@ -85,7 +87,10 @@ impl MetalsStatusIndicator {
             return;
         }
         if let Some(focused) = &focused
-            && let Some(server) = self.lsp_store.read(cx).language_server_for_id(focused.server_id)
+            && let Some(server) = self
+                .lsp_store
+                .read(cx)
+                .language_server_for_id(focused.server_id)
         {
             server
                 .notify::<MetalsDidFocusTextDocument>(focused.uri.to_string())
@@ -97,17 +102,7 @@ impl MetalsStatusIndicator {
 
     fn metals_document(&self, editor: &Entity<Editor>, cx: &App) -> Option<FocusedDocument> {
         let buffer = editor.read(cx).active_buffer(cx)?;
-        let file = buffer.read(cx).file()?.clone();
-        let worktree_id = file.worktree_id(cx);
-        let abs_path = file.as_local()?.abs_path(cx);
-        let lsp_store = self.lsp_store.read(cx);
-        let server_id = lsp_store
-            .language_server_statuses
-            .iter()
-            .find(|(_, status)| status.name == METALS_NAME && status.worktree == Some(worktree_id))
-            .map(|(server_id, _)| *server_id)?;
-        let uri = Uri::from_file_path(&abs_path).ok()?;
-        Some(FocusedDocument { server_id, uri })
+        metals_document_for_buffer(&self.lsp_store, &buffer, cx)
     }
 
     fn run_command(&self, command: &str, window: &mut Window, cx: &mut App) {
@@ -132,7 +127,11 @@ impl MetalsStatusIndicator {
                 arguments,
             )
         };
-        let Some(server) = self.lsp_store.read(cx).language_server_for_id(focused.server_id) else {
+        let Some(server) = self
+            .lsp_store
+            .read(cx)
+            .language_server_for_id(focused.server_id)
+        else {
             return;
         };
         cx.background_spawn(async move {
@@ -187,6 +186,100 @@ impl MetalsStatusIndicator {
     }
 }
 
+fn metals_document_for_buffer(
+    lsp_store: &Entity<LspStore>,
+    buffer: &Entity<Buffer>,
+    cx: &App,
+) -> Option<FocusedDocument> {
+    let file = buffer.read(cx).file()?.clone();
+    let worktree_id = file.worktree_id(cx);
+    let abs_path = file.as_local()?.abs_path(cx);
+    let server_id = lsp_store
+        .read(cx)
+        .language_server_statuses
+        .iter()
+        .find(|(_, status)| status.name == METALS_NAME && status.worktree == Some(worktree_id))
+        .map(|(server_id, _)| *server_id)?;
+    let uri = Uri::from_file_path(&abs_path).ok()?;
+    Some(FocusedDocument { server_id, uri })
+}
+
+fn enclosing_definition_name(snapshot: &BufferSnapshot, offset: usize) -> Option<usize> {
+    let mut node = snapshot.syntax_ancestor(offset..offset)?;
+    loop {
+        let name_field = match node.kind() {
+            "function_definition" | "function_declaration" => Some("name"),
+            "val_definition" | "val_declaration" | "var_definition" | "var_declaration" => {
+                Some("pattern")
+            }
+            _ => None,
+        };
+        if let Some(name) = name_field.and_then(|field| node.child_by_field_name(field)) {
+            return Some(name.start_byte());
+        }
+        node = node.parent()?;
+    }
+}
+
+fn go_to_super_method(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    let Some(editor) = workspace.active_item_as::<Editor>(cx) else {
+        return;
+    };
+    let editor = editor.read(cx);
+    let multibuffer = editor.buffer().read(cx);
+    let snapshot = multibuffer.snapshot(cx);
+    let Some((anchor, _)) =
+        snapshot.anchor_to_buffer_anchor(editor.selections.newest_anchor().head())
+    else {
+        return;
+    };
+    let Some(buffer) = multibuffer.buffer(anchor.buffer_id) else {
+        return;
+    };
+    let buffer_snapshot = buffer.read(cx).snapshot();
+    let cursor = buffer_snapshot.summary_for_anchor::<usize>(&anchor);
+    let target = enclosing_definition_name(&buffer_snapshot, cursor).unwrap_or(cursor);
+    let position = buffer_snapshot.offset_to_point_utf16(target);
+    let lsp_store = workspace.project().read(cx).lsp_store();
+    let Some(document) = metals_document_for_buffer(&lsp_store, &buffer, cx) else {
+        return;
+    };
+    let Some(server) = lsp_store
+        .read(cx)
+        .language_server_for_id(document.server_id)
+    else {
+        return;
+    };
+    let arguments = vec![serde_json::json!({
+        "textDocument": { "uri": document.uri.to_string() },
+        "position": { "line": position.row, "character": position.column },
+    })];
+    cx.background_spawn(async move {
+        server
+            .request::<lsp::request::ExecuteCommand>(
+                lsp::ExecuteCommandParams {
+                    command: GOTO_SUPER_METHOD_SERVER_COMMAND.to_owned(),
+                    arguments,
+                    ..Default::default()
+                },
+                lsp::DEFAULT_LSP_REQUEST_TIMEOUT,
+            )
+            .await
+            .into_response()
+            .log_err();
+    })
+    .detach();
+}
+
+pub fn init(cx: &mut App) {
+    cx.observe_new(|workspace: &mut Workspace, _, _| {
+        workspace.register_action(|workspace, _: &GoToSuperMethod, _, cx| {
+            go_to_super_method(workspace, cx)
+        });
+    })
+    .detach();
+}
+
 fn parse_command(command: &str) -> (&str, Vec<Value>) {
     match command.split_once('?') {
         Some((name, arguments)) => {
@@ -221,14 +314,28 @@ impl Render for MetalsStatusIndicator {
         let Some(focused) = &self.focused else {
             return div().hidden().into_any_element();
         };
-        let Some(status) = self.lsp_store.read(cx).metals_statuses.get(&focused.server_id) else {
+        let Some(status) = self
+            .lsp_store
+            .read(cx)
+            .metals_statuses
+            .get(&focused.server_id)
+        else {
             return div().hidden().into_any_element();
         };
         let sync = status.sync_by_document.get(focused.uri.as_str()).cloned();
         let items = [
-            ("metals-status-metals", status.items.get(&MetalsStatusType::Metals).cloned()),
-            ("metals-status-bsp", status.items.get(&MetalsStatusType::Bsp).cloned()),
-            ("metals-status-module", status.items.get(&MetalsStatusType::Module).cloned()),
+            (
+                "metals-status-metals",
+                status.items.get(&MetalsStatusType::Metals).cloned(),
+            ),
+            (
+                "metals-status-bsp",
+                status.items.get(&MetalsStatusType::Bsp).cloned(),
+            ),
+            (
+                "metals-status-module",
+                status.items.get(&MetalsStatusType::Module).cloned(),
+            ),
             ("metals-status-sync", sync),
         ];
         let mut row = h_flex().gap_1();
@@ -274,6 +381,48 @@ pub fn workspace_status_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+    use std::sync::Arc;
+
+    const SCALA: &str = "trait Generator {\n  def transition(seconds: Int): Int\n}\n\nobject Impl extends Generator {\n  val limit: Int = 3\n\n  override def transition(\n    seconds: Int,\n  ): Int =\n    seconds * limit\n}\n";
+
+    fn offset_of(needle: &str) -> usize {
+        SCALA.find(needle).unwrap()
+    }
+
+    #[gpui::test]
+    fn super_method_target_is_the_enclosing_definition_name(cx: &mut TestAppContext) {
+        let language = Arc::new(language::Language::new(
+            grammars::load_config("scala"),
+            Some(tree_sitter_scala::LANGUAGE.into()),
+        ));
+        let buffer = cx.new(|cx| Buffer::local(SCALA, cx).with_language(language, cx));
+        cx.run_until_parked();
+        let snapshot = buffer.read_with(cx, |buffer, _| buffer.snapshot());
+        let transition_name = offset_of("transition(\n");
+
+        for cursor in [
+            offset_of("override"),
+            offset_of("def transition(\n"),
+            transition_name + 3,
+            offset_of("seconds: Int,"),
+            offset_of("seconds * limit"),
+        ] {
+            assert_eq!(
+                enclosing_definition_name(&snapshot, cursor),
+                Some(transition_name),
+                "cursor at {cursor}"
+            );
+        }
+        assert_eq!(
+            enclosing_definition_name(&snapshot, offset_of("limit: Int")),
+            Some(offset_of("limit: Int"))
+        );
+        assert_eq!(
+            enclosing_definition_name(&snapshot, offset_of("object Impl")),
+            None
+        );
+    }
 
     #[test]
     fn commands_with_arguments_are_parsed() {
@@ -290,7 +439,10 @@ mod tests {
 
     #[test]
     fn codicons_map_to_icons() {
-        assert_eq!(icon_for_codicon("sync~spin"), Some((IconName::ArrowCircle, true)));
+        assert_eq!(
+            icon_for_codicon("sync~spin"),
+            Some((IconName::ArrowCircle, true))
+        );
         assert_eq!(icon_for_codicon("check"), Some((IconName::Check, false)));
         assert_eq!(icon_for_codicon("unknown-icon"), None);
     }

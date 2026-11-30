@@ -21,6 +21,7 @@ pub fn init(cx: &mut App) {
     lsp_log_view::init(false, cx);
     syntax_tree_view::init(cx);
     key_context_view::init(cx);
+    metals_status::init(cx);
 }
 
 fn get_or_create_tool<T>(

@@ -402,6 +402,7 @@ impl LspAdapter for MetalsLspAdapter {
             "moduleStatusBarProvider": "on",
             "didFocusProvider": true,
             "debuggingProvider": true,
+            "executeClientCommandProvider": true,
             "icons": "vscode",
         })))
     }

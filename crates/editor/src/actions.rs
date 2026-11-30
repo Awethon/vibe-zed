@@ -609,6 +609,8 @@ actions!(
         GoToPreviousHunk,
         /// Goes to implementation in a split pane.
         GoToImplementationSplit,
+        /// Goes to the method or field that the symbol under the cursor overrides.
+        GoToSuperMethod,
         /// Goes to the next bookmark in the file.
         GoToNextBookmark,
         /// Goes to the next change in the file.
