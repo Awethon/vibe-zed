@@ -28,7 +28,6 @@ test-support = [
 ]
 
 [dependencies]
-agent_settings.workspace = true
 anyhow.workspace = true
 fs.workspace = true
 platform_title_bar.workspace = true
