@@ -28,7 +28,6 @@ pub fn after_release() -> Workflow {
     let post_to_discord = post_to_discord(&[&refresh_zed_dev]);
     let publish_winget = publish_winget();
     let publish_snap = [Arch::X86_64, Arch::AARCH64].map(publish_snap);
-    let create_sentry_release = create_sentry_release();
     let notify_on_failure = {
         let [publish_snap_x86_64, publish_snap_aarch64] = &publish_snap;
         let notify_on_failure = notify_on_failure(&[
@@ -37,7 +36,6 @@ pub fn after_release() -> Workflow {
             &publish_winget,
             publish_snap_x86_64,
             publish_snap_aarch64,
-            &create_sentry_release,
         ]);
         NamedJob {
             name: notify_on_failure.name,
@@ -66,7 +64,6 @@ pub fn after_release() -> Workflow {
                 workflow.add_job(job.name, job.job)
             })
         })
-        .add_job(create_sentry_release.name, create_sentry_release.job)
         .add_job(notify_on_failure.name, notify_on_failure.job)
 }
 
@@ -212,13 +209,4 @@ fn publish_snap(arch: Arch) -> NamedJob {
         job.add_step(checkout_repo().with_ref(TAG_NAME))
             .add_step(download_release_tarball(arch))
     })
-}
-
-fn create_sentry_release() -> NamedJob {
-    let job = Job::default()
-        .runs_on(runners::LINUX_SMALL)
-        .with_repository_owner_guard()
-        .add_step(checkout_repo())
-        .add_step(release::create_sentry_release());
-    named::job(job)
 }
