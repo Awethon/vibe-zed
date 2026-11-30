@@ -1733,10 +1733,10 @@
   "word_diff_enabled": true,
   // Control what info is collected by Zed.
   "telemetry": {
-    // Send debug info like crash reports.
-    "diagnostics": true,
-    // Send anonymized usage data like what languages you're using Zed with.
-    "metrics": true,
+    // Record debug info like crash reports. Nothing is uploaded.
+    "diagnostics": false,
+    // Record usage events to the local telemetry log. Nothing is uploaded.
+    "metrics": false,
     // Allow sending requests to Anthropic models that cannot be offered with
     // Zero Data Retention
     "anthropic_retention": false,
