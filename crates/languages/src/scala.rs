@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use futures::{AsyncReadExt as _, io::BufReader};
-use gpui::AsyncApp;
+use gpui::{App, AsyncApp};
 use language::{Language, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
 use lsp::{LanguageServerBinary, LanguageServerName, Uri};
 use project::{ContextProviderWithTasks, lsp_store::language_server_settings};
@@ -320,6 +320,22 @@ fn scala_code_label(
 impl LspAdapter for MetalsLspAdapter {
     fn name(&self) -> LanguageServerName {
         Self::SERVER_NAME
+    }
+
+    fn prepare_initialize_params(
+        &self,
+        mut original: lsp::InitializeParams,
+        _: &App,
+    ) -> Result<lsp::InitializeParams> {
+        if let Some(workspace) = original.capabilities.workspace.as_mut() {
+            if let Some(code_lens) = workspace.code_lens.as_mut() {
+                code_lens.refresh_support = Some(false);
+            }
+            if let Some(semantic_tokens) = workspace.semantic_tokens.as_mut() {
+                semantic_tokens.refresh_support = Some(false);
+            }
+        }
+        Ok(original)
     }
 
     async fn workspace_configuration(
