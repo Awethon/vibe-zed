@@ -26,6 +26,7 @@ use crate::{
         LspCommand, SemanticTokensDelta, SemanticTokensEdit, SemanticTokensFull,
         SemanticTokensResponse,
     },
+    lsp_store::metals_ext::MetalsTokenRefiner,
     lsp_store::{
         DocumentSelectorPath, LanguageServerState, document_selector_context_for_language,
         document_selector_matches, missing_servers_to_query,
@@ -184,7 +185,7 @@ impl LspStore {
                 let buffer = task_buffer;
                 let version_queried_for = task_version_queried_for;
                 let res = if let Some(new_tokens) = new_tokens.await {
-                    let (raw_tokens, buffer_snapshot) = lsp_store
+                    let (raw_tokens, buffer_snapshot, refiners) = lsp_store
                         .update(cx, |lsp_store, cx| {
                             let lsp_data = lsp_store.latest_lsp_data(&buffer, cx);
                             let semantic_tokens_data =
@@ -219,13 +220,17 @@ impl LspStore {
                             }
                             let buffer_snapshot =
                                 buffer.read_with(cx, |buffer, _| buffer.snapshot());
-                            (semantic_tokens_data.raw_tokens.clone(), buffer_snapshot)
+                            let raw_tokens = semantic_tokens_data.raw_tokens.clone();
+                            let refiners =
+                                lsp_store.metals_token_refiners(raw_tokens.servers.keys().copied());
+                            (raw_tokens, buffer_snapshot, refiners)
                         })
                         .map_err(Arc::new)?;
                     Some(
                         cx.background_spawn(raw_to_buffer_semantic_tokens(
                             raw_tokens,
                             buffer_snapshot.text.clone(),
+                            refiners,
                         ))
                         .await,
                     )
@@ -260,13 +265,19 @@ impl LspStore {
                         remaining_tokens
                     })?;
                     match remaining_tokens {
-                        Some((raw_tokens, buffer_snapshot)) => Some(
-                            cx.background_spawn(raw_to_buffer_semantic_tokens(
-                                raw_tokens,
-                                buffer_snapshot.text.clone(),
-                            ))
-                            .await,
-                        ),
+                        Some((raw_tokens, buffer_snapshot)) => {
+                            let refiners = lsp_store.read_with(cx, |lsp_store, _| {
+                                lsp_store.metals_token_refiners(raw_tokens.servers.keys().copied())
+                            })?;
+                            Some(
+                                cx.background_spawn(raw_to_buffer_semantic_tokens(
+                                    raw_tokens,
+                                    buffer_snapshot.text.clone(),
+                                    refiners,
+                                ))
+                                .await,
+                            )
+                        }
                         None => None,
                     }
                 };
@@ -758,10 +769,13 @@ impl SemanticTokenStylizer {
 async fn raw_to_buffer_semantic_tokens(
     raw_tokens: RawSemanticTokens,
     buffer_snapshot: text::BufferSnapshot,
+    refiners: HashMap<LanguageServerId, MetalsTokenRefiner>,
 ) -> HashMap<LanguageServerId, Arc<[BufferSemanticToken]>> {
     let mut res = HashMap::default();
     for (&server_id, server_tokens) in &raw_tokens.servers {
         let mut last = 0;
+        let refiner = refiners.get(&server_id);
+        let mut previous_type = None;
         // We don't do `collect` here due to the filter map not pre-allocating
         // we'd rather over allocate here than not since we have to re-allocate into an arc slice anyways
         let mut buffer_tokens = Vec::with_capacity(server_tokens.data.len() / 5);
@@ -792,16 +806,29 @@ async fn raw_to_buffer_semantic_tokens(
                     }
 
                     let end = buffer_snapshot.as_rope().offset_utf16_to_offset(end_offset);
+                    let previous_end = last;
                     last = end;
 
                     if start == end {
                         return None;
                     }
 
+                    let mut token_type = token.token_type.0;
+                    let mut token_modifiers = token.token_modifiers;
+                    if let Some(refiner) = refiner
+                        && start - previous_end <= refiner.max_gap()
+                    {
+                        let gap = buffer_snapshot
+                            .text_for_range(previous_end..start)
+                            .collect::<String>();
+                        refiner.refine(previous_type, &gap, &mut token_type, &mut token_modifiers);
+                    }
+                    previous_type = Some(token.token_type.0);
+
                     Some(BufferSemanticToken {
                         range: buffer_snapshot.anchor_range_inside(start..end),
-                        token_type: token.token_type,
-                        token_modifiers: token.token_modifiers,
+                        token_type: TokenType(token_type),
+                        token_modifiers,
                     })
                 });
             buffer_tokens.extend(chunk);

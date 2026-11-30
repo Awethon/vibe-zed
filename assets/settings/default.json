@@ -2341,6 +2341,9 @@
       "format_on_save": "on",
       "debuggers": ["CodeLLDB"],
     },
+    "Scala": {
+      "semantic_tokens": "combined",
+    },
     "SCSS": {
       "prettier": {
         "allowed": true,

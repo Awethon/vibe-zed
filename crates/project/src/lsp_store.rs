@@ -12110,6 +12110,32 @@ impl LspStore {
         });
     }
 
+    fn metals_token_refiners(
+        &self,
+        server_ids: impl Iterator<Item = LanguageServerId>,
+    ) -> HashMap<LanguageServerId, metals_ext::MetalsTokenRefiner> {
+        server_ids
+            .filter_map(|server_id| {
+                let server = self.language_server_for_id(server_id)?;
+                if server.name() != metals_ext::METALS_NAME {
+                    return None;
+                }
+                let legend = match server.capabilities().semantic_tokens_provider? {
+                    lsp::SemanticTokensServerCapabilities::SemanticTokensOptions(options) => {
+                        options.legend
+                    }
+                    lsp::SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(
+                        options,
+                    ) => options.semantic_tokens_options.legend,
+                };
+                Some((
+                    server_id,
+                    metals_ext::MetalsTokenRefiner::from_legend(&legend),
+                ))
+            })
+            .collect()
+    }
+
     pub fn running_language_servers_for_worktree(
         &self,
         worktree_id: WorktreeId,

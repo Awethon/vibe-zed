@@ -105,6 +105,76 @@ impl lsp::notification::Notification for MetalsDidFocusTextDocument {
     const METHOD: &'static str = "metals/didFocusTextDocument";
 }
 
+const MAX_MEMBER_ACCESS_GAP: usize = 64;
+
+#[derive(Clone, Debug, Default)]
+pub struct MetalsTokenRefiner {
+    class_like_types: Vec<u32>,
+    method_type: Option<u32>,
+    variable_type: Option<u32>,
+    property_type: Option<u32>,
+    static_modifier: u32,
+}
+
+impl MetalsTokenRefiner {
+    pub fn from_legend(legend: &lsp::SemanticTokensLegend) -> Self {
+        let type_index = |name: &str| {
+            legend
+                .token_types
+                .iter()
+                .position(|token_type| token_type.as_str() == name)
+                .map(|index| index as u32)
+        };
+        let static_modifier = legend
+            .token_modifiers
+            .iter()
+            .position(|modifier| modifier.as_str() == "static")
+            .map_or(0, |index| 1 << index);
+        Self {
+            class_like_types: ["class", "interface", "enum", "type"]
+                .into_iter()
+                .filter_map(type_index)
+                .collect(),
+            method_type: type_index("method"),
+            variable_type: type_index("variable"),
+            property_type: type_index("property"),
+            static_modifier,
+        }
+    }
+
+    pub fn max_gap(&self) -> usize {
+        MAX_MEMBER_ACCESS_GAP
+    }
+
+    pub fn refine(
+        &self,
+        previous_type: Option<u32>,
+        gap: &str,
+        token_type: &mut u32,
+        token_modifiers: &mut u32,
+    ) {
+        let is_method = Some(*token_type) == self.method_type;
+        let is_variable = Some(*token_type) == self.variable_type;
+        if !is_method && !is_variable {
+            return;
+        }
+        let gap = gap
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>();
+        if !gap.ends_with('.') {
+            return;
+        }
+        let qualified_by_type = gap == "."
+            && previous_type.is_some_and(|previous| self.class_like_types.contains(&previous));
+        if qualified_by_type {
+            *token_modifiers |= self.static_modifier;
+        } else if is_variable && let Some(property_type) = self.property_type {
+            *token_type = property_type;
+        }
+    }
+}
+
 fn split_codicons(text: &str) -> (String, Option<String>) {
     let mut plain = String::with_capacity(text.len());
     let mut first_icon = None;
@@ -272,6 +342,50 @@ pub fn register_notifications(lsp_store: WeakEntity<LspStore>, language_server: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn metals_legend() -> lsp::SemanticTokensLegend {
+        lsp::SemanticTokensLegend {
+            token_types: ["class", "method", "variable", "property", "parameter"]
+                .into_iter()
+                .map(|name| lsp::SemanticTokenType::new(name))
+                .collect(),
+            token_modifiers: ["readonly", "static"]
+                .into_iter()
+                .map(|name| lsp::SemanticTokenModifier::new(name))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn members_of_types_become_static_and_field_accesses_become_properties() {
+        let refiner = MetalsTokenRefiner::from_legend(&metals_legend());
+        let (class, method, variable, property, parameter) = (0, 1, 2, 3, 4);
+        let (readonly, static_) = (1, 2);
+        let refined = |previous: Option<u32>, gap: &str, token_type: u32| {
+            let (mut token_type, mut modifiers) = (token_type, readonly);
+            refiner.refine(previous, gap, &mut token_type, &mut modifiers);
+            (token_type, modifiers)
+        };
+
+        assert_eq!(
+            refined(Some(class), ".", variable),
+            (variable, readonly | static_)
+        );
+        assert_eq!(
+            refined(Some(class), ".", method),
+            (method, readonly | static_)
+        );
+        assert_eq!(
+            refined(Some(class), "\n      .", method),
+            (method, readonly | static_)
+        );
+        assert_eq!(refined(Some(variable), ".", variable), (property, readonly));
+        assert_eq!(refined(Some(class), ").", variable), (property, readonly));
+        assert_eq!(refined(Some(variable), ".", method), (method, readonly));
+        assert_eq!(refined(Some(class), " = ", variable), (variable, readonly));
+        assert_eq!(refined(None, "", variable), (variable, readonly));
+        assert_eq!(refined(Some(class), ".", parameter), (parameter, readonly));
+    }
 
     #[test]
     fn goto_location_reads_the_location_argument() {

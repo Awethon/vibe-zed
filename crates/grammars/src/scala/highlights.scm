@@ -272,3 +272,6 @@
 ;; Scala CLI using directives
 (using_directive_key) @parameter
 (using_directive_value) @string
+
+((type_identifier) @type.builtin
+  (#any-of? @type.builtin "Int" "Long" "Short" "Byte" "Char" "Float" "Double" "Boolean" "Unit"))

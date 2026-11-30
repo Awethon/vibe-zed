@@ -1,0 +1,47 @@
+[
+  { "token_type": "class", "style": [] },
+  { "token_type": "interface", "style": [] },
+  { "token_type": "type", "style": [] },
+  { "token_type": "enum", "style": [] },
+  { "token_type": "namespace", "style": [] },
+  { "token_type": "typeParameter", "style": ["type.parameter", "type"] },
+  {
+    "token_type": "method",
+    "token_modifiers": ["declaration"],
+    "style": ["function.definition", "function"],
+    "font_style": "normal"
+  },
+  {
+    "token_type": "method",
+    "token_modifiers": ["definition"],
+    "style": ["function.definition", "function"],
+    "font_style": "normal"
+  },
+  {
+    "token_type": "method",
+    "token_modifiers": ["static"],
+    "style": ["function"],
+    "font_style": "italic"
+  },
+  { "token_type": "method", "style": ["function"], "font_style": "normal" },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["static"],
+    "style": ["constant"],
+    "font_style": "italic"
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["declaration"],
+    "style": ["constant"],
+    "font_style": "italic"
+  },
+  { "token_type": "variable", "style": ["variable"], "font_style": "normal" },
+  { "token_type": "property", "style": ["constant"], "font_style": "italic" },
+  {
+    "token_type": "parameter",
+    "style": ["variable.parameter", "variable"],
+    "font_style": "normal"
+  },
+  { "token_type": "enumMember", "style": ["constant"], "font_style": "italic" }
+]

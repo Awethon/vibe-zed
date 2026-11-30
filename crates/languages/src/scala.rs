@@ -6,6 +6,7 @@ use language::{ClientCommand, Language, LspAdapter, LspAdapterDelegate, LspInsta
 use lsp::{LanguageServerBinary, LanguageServerName, Uri};
 use project::{ContextProviderWithTasks, lsp_store::language_server_settings};
 use serde_json::{Value, json};
+use settings::SemanticTokenRules;
 use smol::fs;
 use std::{
     ffi::OsString,
@@ -23,6 +24,14 @@ const METALS_DEBUG_ADAPTER_NAME: &str = "Metals";
 const METALS_RUN_SESSION_COMMAND: &str = "metals-run-session-start";
 const METALS_DEBUG_SESSION_COMMAND: &str = "metals-debug-session-start";
 const METALS_DEFAULT_VM_OPTIONS: [&str; 3] = ["-Xss4m", "-Xms100m", "-Dmetals.http=on"];
+
+pub(super) fn semantic_token_rules() -> SemanticTokenRules {
+    let content = grammars::get_file("scala/semantic_token_rules.json")
+        .expect("missing scala/semantic_token_rules.json");
+    let json = std::str::from_utf8(&content.data).expect("invalid utf-8 in semantic_token_rules");
+    settings::parse_json_with_comments::<SemanticTokenRules>(json)
+        .expect("failed to parse scala semantic_token_rules.json")
+}
 
 pub(super) fn scala_task_context() -> ContextProviderWithTasks {
     let sbt_task = |label: &str, sbt_arguments: &str, tags: &[&str]| TaskTemplate {

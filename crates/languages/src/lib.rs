@@ -170,6 +170,7 @@ pub fn init(languages: Arc<LanguageRegistry>, fs: Arc<dyn Fs>, node: NodeRuntime
             name: "scala",
             adapters: vec![metals_lsp_adapter],
             context: Some(Arc::new(scala::scala_task_context())),
+            semantic_token_rules: Some(scala::semantic_token_rules()),
             ..Default::default()
         },
         LanguageInfo {
