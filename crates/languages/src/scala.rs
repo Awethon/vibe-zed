@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use futures::{AsyncReadExt as _, io::BufReader};
 use gpui::{App, AsyncApp};
-use language::{Language, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
+use language::{ClientCommand, Language, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
 use lsp::{LanguageServerBinary, LanguageServerName, Uri};
 use project::{ContextProviderWithTasks, lsp_store::language_server_settings};
 use serde_json::{Value, json};
@@ -13,12 +13,15 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use task::{TaskTemplate, TaskTemplates, VariableName};
-use util::ResultExt;
+use task::{DebugScenario, TaskTemplate, TaskTemplates, VariableName};
+use util::{ResultExt, paths::PathStyle};
 
 const METALS_VERSION: &str = "2.0.0-RC1";
 const METALS_MAIN_CLASS: &str = "scala.meta.metals.Main";
 const METALS_REQUIRED_VM_OPTIONS_ENTRY: &str = "META-INF/metals-required-vm-options.txt";
+const METALS_DEBUG_ADAPTER_NAME: &str = "Metals";
+const METALS_RUN_SESSION_COMMAND: &str = "metals-run-session-start";
+const METALS_DEBUG_SESSION_COMMAND: &str = "metals-debug-session-start";
 const METALS_DEFAULT_VM_OPTIONS: [&str; 3] = ["-Xss4m", "-Xms100m", "-Dmetals.http=on"];
 
 pub(super) fn scala_task_context() -> ContextProviderWithTasks {
@@ -73,7 +76,10 @@ impl MetalsInstallation {
             .map(PathBuf::from)
             .collect::<Vec<_>>();
         for jar in &classpath {
-            if !fs::metadata(jar).await.is_ok_and(|metadata| metadata.is_file()) {
+            if !fs::metadata(jar)
+                .await
+                .is_ok_and(|metadata| metadata.is_file())
+            {
                 return None;
             }
         }
@@ -105,8 +111,8 @@ impl MetalsInstallation {
     }
 
     fn arguments(&self) -> Result<Vec<OsString>> {
-        let classpath = std::env::join_paths(&self.classpath)
-            .context("joining the Metals classpath")?;
+        let classpath =
+            std::env::join_paths(&self.classpath).context("joining the Metals classpath")?;
         let mut arguments = METALS_DEFAULT_VM_OPTIONS
             .iter()
             .map(OsString::from)
@@ -122,10 +128,14 @@ impl MetalsInstallation {
 async fn find_java(delegate: &dyn LspAdapterDelegate) -> Option<PathBuf> {
     let shell_env = delegate.shell_env().await;
     if let Some(java_home) = shell_env.get("JAVA_HOME") {
-        let java = Path::new(java_home)
-            .join("bin")
-            .join(if cfg!(windows) { "java.exe" } else { "java" });
-        if fs::metadata(&java).await.is_ok_and(|metadata| metadata.is_file()) {
+        let java =
+            Path::new(java_home)
+                .join("bin")
+                .join(if cfg!(windows) { "java.exe" } else { "java" });
+        if fs::metadata(&java)
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
+        {
             return Some(java);
         }
     }
@@ -302,17 +312,60 @@ impl LspInstaller for MetalsLspAdapter {
     }
 }
 
-fn scala_code_label(
-    prefix: &str,
-    name: &str,
-    language: &Arc<Language>,
-) -> language::CodeLabel {
+fn debug_session_label(params: &Value) -> String {
+    let data = params.get("data");
+    let class_name = data
+        .and_then(|data| data.get("class").or_else(|| data.get("className")))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            let suites = data?.get("suites")?.as_array()?;
+            let names = suites
+                .iter()
+                .filter_map(|suite| suite.get("className")?.as_str())
+                .collect::<Vec<_>>();
+            (!names.is_empty()).then(|| names.join(", "))
+        })
+        .or_else(|| {
+            let classes = data?.as_array()?;
+            let names = classes.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+            (!names.is_empty()).then(|| names.join(", "))
+        });
+    class_name.unwrap_or_else(|| "Scala".to_owned())
+}
+
+fn metals_session_scenario(command_name: &str, arguments: &[Value]) -> Option<DebugScenario> {
+    let no_debug = match command_name {
+        METALS_RUN_SESSION_COMMAND => true,
+        METALS_DEBUG_SESSION_COMMAND => false,
+        _ => return None,
+    };
+    let mut config = arguments.first()?.as_object()?.clone();
+    config.insert("request".into(), "launch".into());
+    config.insert("noDebug".into(), no_debug.into());
+    let verb = if no_debug { "Run" } else { "Debug" };
+    let label = format!(
+        "{verb} {}",
+        debug_session_label(&Value::Object(config.clone()))
+    );
+    Some(DebugScenario {
+        adapter: METALS_DEBUG_ADAPTER_NAME.into(),
+        label: label.into(),
+        build: None,
+        config: Value::Object(config),
+        tcp_connection: None,
+    })
+}
+
+fn scala_code_label(prefix: &str, name: &str, language: &Arc<Language>) -> language::CodeLabel {
     let code = format!("{prefix}{name}");
     let display_range = prefix.len()..code.len();
     language::CodeLabel::new(
         name.to_owned(),
         0..name.len(),
-        language.highlight_text(code.as_str(), display_range).collect(),
+        language
+            .highlight_text(code.as_str(), display_range)
+            .collect(),
     )
 }
 
@@ -348,6 +401,7 @@ impl LspAdapter for MetalsLspAdapter {
             "bspStatusBarProvider": "on",
             "moduleStatusBarProvider": "on",
             "didFocusProvider": true,
+            "debuggingProvider": true,
             "icons": "vscode",
         })))
     }
@@ -366,6 +420,15 @@ impl LspAdapter for MetalsLspAdapter {
             })
             .unwrap_or_else(|| json!({}));
         Ok(json!({ "metals": settings }))
+    }
+
+    fn client_command(
+        &self,
+        command_name: &str,
+        arguments: &[Value],
+        _: PathStyle,
+    ) -> Option<ClientCommand> {
+        metals_session_scenario(command_name, arguments).map(ClientCommand::StartDebugSession)
     }
 
     async fn label_for_completion(
@@ -410,5 +473,38 @@ impl LspAdapter for MetalsLspAdapter {
             _ => "",
         };
         Some(scala_code_label(prefix, &symbol.name, language))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_and_debug_lenses_become_debug_scenarios() {
+        let main_params = json!({
+            "targets": [{ "uri": "file:///p/?id=root" }],
+            "dataKind": "scala-main-class",
+            "data": { "class": "hello.run", "arguments": [], "jvmOptions": [] }
+        });
+        let run =
+            metals_session_scenario(METALS_RUN_SESSION_COMMAND, &[main_params.clone()]).unwrap();
+        assert_eq!(run.adapter.as_ref(), "Metals");
+        assert_eq!(run.label.as_ref(), "Run hello.run");
+        assert_eq!(run.config["noDebug"], json!(true));
+        assert_eq!(run.config["request"], json!("launch"));
+        assert_eq!(run.config["targets"], main_params["targets"]);
+
+        let test_params = json!({
+            "targets": [{ "uri": "file:///p/?id=root-test" }],
+            "dataKind": "scala-test-suites-selection",
+            "data": { "suites": [{ "className": "hello.GreeterSuite", "tests": [] }] }
+        });
+        let debug = metals_session_scenario(METALS_DEBUG_SESSION_COMMAND, &[test_params]).unwrap();
+        assert_eq!(debug.label.as_ref(), "Debug hello.GreeterSuite");
+        assert_eq!(debug.config["noDebug"], json!(false));
+
+        assert!(metals_session_scenario("doctor-run", &[json!({})]).is_none());
+        assert!(metals_session_scenario(METALS_RUN_SESSION_COMMAND, &[]).is_none());
     }
 }

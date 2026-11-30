@@ -78,7 +78,10 @@ fn metals_launch_arguments(
     worktree_root: &Path,
 ) -> Result<Map<String, Value>> {
     let Some(path) = config.get("path").and_then(Value::as_str) else {
-        if config.contains_key("mainClass") || config.contains_key("testClass") {
+        if config.contains_key("mainClass")
+            || config.contains_key("testClass")
+            || config.contains_key("targets")
+        {
             return Ok(config);
         }
         bail!("a Metals launch configuration needs `path`, `mainClass` or `testClass`");
@@ -212,7 +215,9 @@ impl DebugAdapter for MetalsDebugAdapter {
                 vec![arguments.clone()],
             )
             .await
-            .context("starting the Metals debug server; open a Scala file first so that Metals runs")?
+            .context(
+                "starting the Metals debug server; open a Scala file first so that Metals runs",
+            )?
             .context("Metals returned no debug server address")?;
         let (host, port) = debug_server_address(&response)?;
 
@@ -240,11 +245,8 @@ mod tests {
     use super::*;
 
     fn launch(config: Value) -> Result<Value> {
-        metals_launch_arguments(
-            config.as_object().cloned().unwrap(),
-            Path::new("/project"),
-        )
-        .map(Value::Object)
+        metals_launch_arguments(config.as_object().cloned().unwrap(), Path::new("/project"))
+            .map(Value::Object)
     }
 
     #[test]
@@ -276,16 +278,18 @@ mod tests {
 
     #[test]
     fn run_closest_without_row_is_rejected() {
-        assert!(launch(json!({ "request": "launch", "path": "A.scala", "runType": "runClosest" })).is_err());
+        assert!(
+            launch(json!({ "request": "launch", "path": "A.scala", "runType": "runClosest" }))
+                .is_err()
+        );
         assert!(launch(json!({ "request": "launch", "path": "A.scala", "row": "0" })).is_err());
         assert!(launch(json!({ "request": "launch" })).is_err());
     }
 
     #[test]
     fn attach_gets_default_host_and_port() {
-        let arguments = metals_attach_arguments(
-            json!({ "request": "attach" }).as_object().cloned().unwrap(),
-        );
+        let arguments =
+            metals_attach_arguments(json!({ "request": "attach" }).as_object().cloned().unwrap());
         assert_eq!(
             Value::Object(arguments),
             json!({ "request": "attach", "hostName": "localhost", "port": 5005 })

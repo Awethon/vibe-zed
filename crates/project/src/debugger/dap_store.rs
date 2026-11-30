@@ -1110,7 +1110,9 @@ impl dap::adapters::DapDelegate for DapAdapterDelegate {
             .iter()
             .find(|server| server.name().0 == language_server_name)
             .with_context(|| {
-                format!("the {language_server_name} language server is not running in this worktree")
+                format!(
+                    "the {language_server_name} language server is not running in this worktree"
+                )
             })?;
         language_server
             .request::<lsp::request::ExecuteCommand>(

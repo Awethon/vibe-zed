@@ -305,6 +305,8 @@ pub enum ClientCommand {
     ShowLocations,
     /// Schedule a task from an LSP command's arguments.
     ScheduleTask(task::TaskTemplate),
+    /// Start a debug session from an LSP command's arguments.
+    StartDebugSession(task::DebugScenario),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

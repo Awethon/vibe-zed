@@ -93,11 +93,39 @@ pub(super) fn try_handle_client_command(
         Some(ClientCommand::ScheduleTask(task_template)) => {
             schedule_task(task_template, action, editor, workspace, window, cx)
         }
+        Some(ClientCommand::StartDebugSession(scenario)) => {
+            start_debug_session(scenario, action, editor, workspace, window, cx)
+        }
         Some(ClientCommand::ShowLocations) => {
             try_show_references(arguments, action, editor, window, cx)
         }
         None => false,
     }
+}
+
+fn start_debug_session(
+    scenario: task::DebugScenario,
+    action: &CodeAction,
+    editor: &mut Editor,
+    workspace: &gpui::Entity<workspace::Workspace>,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) -> bool {
+    let buffer = editor
+        .buffer()
+        .read(cx)
+        .buffer(action.range.start.buffer_id);
+    workspace.update(cx, |workspace, cx| {
+        workspace.start_debug_session(
+            scenario,
+            TaskContext::default().into(),
+            buffer,
+            None,
+            window,
+            cx,
+        );
+    });
+    true
 }
 
 fn schedule_task(
