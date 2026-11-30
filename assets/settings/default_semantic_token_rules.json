@@ -30,6 +30,21 @@
   },
   {
     "token_type": "class",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"],
+  },
+  {
+    "token_type": "interface",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"],
+  },
+  {
+    "token_type": "type",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"],
+  },
+  {
+    "token_type": "class",
     "token_modifiers": ["declaration"],
     "style": ["type.class.definition", "type.definition"],
   },
@@ -126,6 +141,24 @@
   },
   {
     "token_type": "variable",
+    "token_modifiers": ["readonly", "static"],
+    "style": ["constant"],
+    "font_style": "italic",
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["readonly", "declaration"],
+    "style": ["constant"],
+    "font_style": "italic",
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["mutable"],
+    "style": ["variable"],
+    "font_style": "italic",
+  },
+  {
+    "token_type": "variable",
     "token_modifiers": ["defaultLibrary", "constant"],
     "style": ["constant.builtin"],
   },
@@ -158,6 +191,32 @@
     "token_type": "decorator",
     "token_modifiers": [],
     "style": ["function.decorator", "function.annotation", "attribute"],
+  },
+  {
+    "token_type": "method",
+    "token_modifiers": ["deprecated"],
+    "style": ["function.method", "function"],
+    "strikethrough": true,
+  },
+  {
+    "token_type": "method",
+    "token_modifiers": ["declaration"],
+    "style": ["function.method.definition", "function.definition", "function.method", "function"],
+  },
+  {
+    "token_type": "method",
+    "token_modifiers": ["definition"],
+    "style": ["function.method.definition", "function.definition", "function.method", "function"],
+  },
+  {
+    "token_type": "function",
+    "token_modifiers": ["declaration"],
+    "style": ["function.definition", "function"],
+  },
+  {
+    "token_type": "function",
+    "token_modifiers": ["definition"],
+    "style": ["function.definition", "function"],
   },
   // Declarations in the docs, but in practice, also references
   {
