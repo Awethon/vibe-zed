@@ -4316,7 +4316,7 @@ mod tests {
                         .collect::<Vec<_>>())
                     .collect::<Vec<_>>())
                 .unwrap(),
-            vec![vec![beta_path], vec![alpha_path], vec![gamma_path]]
+            vec![vec![alpha_path], vec![gamma_path]]
         );
         assert_eq!(
             beta_workspace.read_with(&cx, |workspace, _| workspace
@@ -4330,12 +4330,6 @@ mod tests {
     #[gpui::test]
     async fn test_opened_checkouts_stay_open_when_ai_is_disabled(cx: &mut TestAppContext) {
         init_test(cx);
-        cx.update(|cx| {
-            project::DisableAiSettings::override_global(
-                project::DisableAiSettings { disable_ai: true },
-                cx,
-            )
-        });
         let fs = FakeFs::new(cx.executor());
         cx.update(|cx| <dyn Fs>::set_global(fs.clone(), cx));
         let delta_clone = |branch: &str| {

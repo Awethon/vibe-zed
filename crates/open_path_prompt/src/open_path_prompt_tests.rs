@@ -6,9 +6,9 @@ use std::{
 use fuzzy::{StringMatch, StringMatchCandidate};
 use gpui::{AppContext, Entity, KeyBinding, PathPromptOptions, TestAppContext, VisualTestContext};
 use picker::{Picker, PickerDelegate};
-use project::{DirectoryLister, DisableAiSettings, Project};
+use project::{DirectoryLister, Project};
 use serde_json::json;
-use settings::{Settings, SettingsStore};
+use settings::SettingsStore;
 use util::{path, paths::PathStyle};
 use workspace::{
     AppState, MultiWorkspace, OpenOptions, OpenPathPromptMode, Workspace, item::test::TestItem,
@@ -606,18 +606,12 @@ async fn test_open_file_selections_preserve_workspace_and_dirty_items(cx: &mut T
         });
     });
 
-    for (root, disable_ai) in [
-        (path!("/root/first.txt"), false),
-        (path!("/root/first.txt"), true),
-        (path!("/root"), false),
-        (path!("/root"), true),
-    ] {
-        cx.update(|cx| DisableAiSettings::override_global(DisableAiSettings { disable_ai }, cx));
+    for root in [path!("/root/first.txt"), path!("/root")] {
         let project = Project::test(app_state.fs.clone(), [root.as_ref()], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
         let workspace = multi_workspace.read_with(cx, |multi_workspace, cx| {
-            assert_eq!(multi_workspace.multi_workspace_enabled(cx), !disable_ai);
+            assert!(!multi_workspace.multi_workspace_enabled(cx));
             multi_workspace.workspace().clone()
         });
         workspace
@@ -691,58 +685,44 @@ async fn test_open_project_stays_in_window(cx: &mut TestAppContext) {
         });
     });
 
-    for (mut paths, disable_ai) in [
-        (vec![PathBuf::from(path!("/other"))], false),
-        (
-            vec![
-                PathBuf::from(path!("/other")),
-                PathBuf::from(path!("/root/file.txt")),
-            ],
-            false,
-        ),
-        (vec![PathBuf::from(path!("/other"))], true),
-    ] {
-        cx.update(|cx| DisableAiSettings::override_global(DisableAiSettings { disable_ai }, cx));
-        let project = Project::test(app_state.fs.clone(), [path!("/root").as_ref()], cx).await;
-        let (multi_workspace, cx) =
-            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
-        let workspace =
-            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
-        let window_count = cx.update(|_, cx| cx.windows().len());
-        prompt_and_select_paths(&workspace, paths.clone(), false, cx);
-        assert_eq!(cx.update(|_, cx| cx.windows().len()), window_count);
-        let opened_workspace =
-            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
-        assert_ne!(opened_workspace, workspace);
-        paths.sort();
-        opened_workspace.read_with(cx, |workspace, cx| {
-            let mut roots = workspace
-                .root_paths(cx)
-                .iter()
-                .map(|path| path.to_path_buf())
-                .collect::<Vec<_>>();
-            roots.sort();
-            assert_eq!(roots, paths);
-        });
-        prompt_and_select_paths(&opened_workspace, paths, false, cx);
-        multi_workspace.read_with(cx, |multi_workspace, _| {
-            assert_eq!(multi_workspace.workspace(), &opened_workspace);
-        });
-        if disable_ai {
-            prompt_and_select_paths(
-                &opened_workspace,
-                vec![
-                    PathBuf::from(path!("/other")),
-                    PathBuf::from(path!("/root/file.txt")),
-                ],
-                false,
-                cx,
-            );
-            multi_workspace.read_with(cx, |multi_workspace, _| {
-                assert_eq!(multi_workspace.workspace(), &opened_workspace);
-            });
-        }
-    }
+    let mut paths = vec![PathBuf::from(path!("/other"))];
+    let project = Project::test(app_state.fs.clone(), [path!("/root").as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let workspace =
+        multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+    let window_count = cx.update(|_, cx| cx.windows().len());
+    prompt_and_select_paths(&workspace, paths.clone(), false, cx);
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), window_count);
+    let opened_workspace =
+        multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+    assert_ne!(opened_workspace, workspace);
+    paths.sort();
+    opened_workspace.read_with(cx, |workspace, cx| {
+        let mut roots = workspace
+            .root_paths(cx)
+            .iter()
+            .map(|path| path.to_path_buf())
+            .collect::<Vec<_>>();
+        roots.sort();
+        assert_eq!(roots, paths);
+    });
+    prompt_and_select_paths(&opened_workspace, paths, false, cx);
+    multi_workspace.read_with(cx, |multi_workspace, _| {
+        assert_eq!(multi_workspace.workspace(), &opened_workspace);
+    });
+    prompt_and_select_paths(
+        &opened_workspace,
+        vec![
+            PathBuf::from(path!("/other")),
+            PathBuf::from(path!("/root/file.txt")),
+        ],
+        false,
+        cx,
+    );
+    multi_workspace.read_with(cx, |multi_workspace, _| {
+        assert_eq!(multi_workspace.workspace(), &opened_workspace);
+    });
 }
 
 #[gpui::test]

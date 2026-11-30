@@ -232,15 +232,6 @@ pub enum EditPredictionPromptFormatContent {
 
 #[with_fallible_options]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq)]
-pub struct CopilotSettingsContent {
-    /// Enterprise URI shared by Copilot Chat and edit predictions.
-    ///
-    /// Default: none
-    pub enterprise_uri: Option<String>,
-}
-
-#[with_fallible_options]
-#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq)]
 pub struct CopilotEditPredictionSettingsContent {
     /// HTTP/HTTPS proxy to use for Copilot.
     ///
