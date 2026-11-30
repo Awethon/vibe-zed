@@ -1575,8 +1575,8 @@
     },
     "blame": {
       // Show "relative" or "absolute" dates in the blame gutter.
-      "date_style": "relative",
-      "show_avatar": true,
+      "date_style": "absolute",
+      "show_avatar": false,
     },
     // Control which information is shown in the branch picker.
     "branch_picker": {

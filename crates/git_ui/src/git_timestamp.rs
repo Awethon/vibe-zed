@@ -179,10 +179,12 @@ mod tests {
     #[gpui::test]
     fn blame_gutter_width_fits_longest_date(cx: &mut App) {
         init(cx);
-        assert_eq!(
-            GitBlameRenderer.max_timestamp_width(cx),
-            editor::MAX_RELATIVE_TIMESTAMP.len()
+        let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+        let short_date_width = UnicodeWidthStr::width(
+            crate::blame_ui::short_local_date(datetime!(2024-12-25 23:59:59).assume_offset(offset))
+                .as_str(),
         );
+        assert_eq!(GitBlameRenderer.max_timestamp_width(cx), short_date_width);
 
         for (format, width) in [
             ("iso", "2024-09-25 23:59".len()),
@@ -205,13 +207,6 @@ mod tests {
                 .any(|date| date.starts_with("Yesterday at ")),
             "{locale_dates:?}"
         );
-        assert_eq!(
-            GitBlameRenderer.max_timestamp_width(cx),
-            locale_dates
-                .iter()
-                .map(|date| UnicodeWidthStr::width(date.as_str()))
-                .max()
-                .unwrap_or(0)
-        );
+        assert_eq!(GitBlameRenderer.max_timestamp_width(cx), short_date_width);
     }
 }

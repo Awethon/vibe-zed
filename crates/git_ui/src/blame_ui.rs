@@ -32,12 +32,46 @@ use ui::{ContextMenu, CopyButton, Divider, prelude::*, tooltip_container};
 use util::paths::PathStyle;
 use workspace::{Workspace, notifications::NotifyTaskExt as _};
 
-const GIT_BLAME_MAX_AUTHOR_CHARS_DISPLAYED: usize = 20;
+const GIT_BLAME_MAX_AUTHOR_CHARS_DISPLAYED: usize = 14;
 const GIT_BLAME_GUTTER_MARGIN: Rems = rems(0.5);
 const GIT_BLAME_GUTTER_GAP: Rems = rems(0.5);
 const GIT_BLAME_AVATAR_SIZE: Rems = rems(1.);
 
 pub struct GitBlameRenderer;
+
+fn author_surname(author: &str) -> &str {
+    author.split_whitespace().last().unwrap_or(author)
+}
+
+fn gutter_blame_date(blame_entry: &BlameEntry, cx: &App) -> String {
+    match ProjectSettings::get_global(cx).git.blame.date_style {
+        settings::GitDateStyle::Relative => {
+            blame_entry_timestamp(blame_entry, settings::GitDateStyle::Relative, cx)
+        }
+        settings::GitDateStyle::Absolute if uses_locale_date_format(cx) => {
+            match blame_entry.author_offset_date_time() {
+                Ok(timestamp) => short_local_date(timestamp),
+                Err(_) => "Error parsing date".to_string(),
+            }
+        }
+        settings::GitDateStyle::Absolute => {
+            blame_entry_timestamp(blame_entry, settings::GitDateStyle::Absolute, cx)
+        }
+    }
+}
+
+fn uses_locale_date_format(cx: &App) -> bool {
+    matches!(
+        ProjectSettings::get_global(cx).git.date_format,
+        project::project_settings::GitDateFormat::Locale
+    )
+}
+
+pub(crate) fn short_local_date(timestamp: OffsetDateTime) -> String {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let timestamp = timestamp.to_offset(offset);
+    time_format::format_date(timestamp, timestamp + time::Duration::days(365), false)
+}
 
 fn format_blame_text(blame_entry: &BlameEntry, style: settings::GitDateStyle, cx: &App) -> String {
     let timestamp = blame_entry_timestamp(blame_entry, style, cx);
@@ -153,6 +187,11 @@ impl BlameRenderer for GitBlameRenderer {
         {
             return editor::MAX_RELATIVE_TIMESTAMP.len();
         }
+        if uses_locale_date_format(cx) {
+            let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+            let widest_date = time::macros::datetime!(2024-12-25 23:59:59).assume_offset(offset);
+            return unicode_width::UnicodeWidthStr::width(short_local_date(widest_date).as_str());
+        }
         crate::git_timestamp::longest_git_dates(cx)
             .iter()
             .map(|date| unicode_width::UnicodeWidthStr::width(date.as_str()))
@@ -187,14 +226,12 @@ impl BlameRenderer for GitBlameRenderer {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let timestamp = blame_entry_timestamp(
-            &blame_entry,
-            ProjectSettings::get_global(cx).git.blame.date_style,
-            cx,
-        );
-        let short_commit_id = blame_entry.sha.display_short();
+        let timestamp = gutter_blame_date(&blame_entry, cx);
         let author_name = blame_entry.author.as_deref().unwrap_or("<no name>");
-        let name = util::truncate_and_trailoff(author_name, GIT_BLAME_MAX_AUTHOR_CHARS_DISPLAYED);
+        let name = util::truncate_and_trailoff(
+            author_surname(author_name),
+            GIT_BLAME_MAX_AUTHOR_CHARS_DISPLAYED,
+        );
         let is_highlighted = editor
             .read(cx)
             .blame()
@@ -230,21 +267,15 @@ impl BlameRenderer for GitBlameRenderer {
                         .id(("blame", ix))
                         .w_full()
                         .gap_2()
-                        .justify_between()
                         .font(style.font())
                         .line_height(style.line_height)
                         .text_color(cx.theme().status().hint)
                         .when(is_highlighted, |this| {
                             this.bg(cx.theme().colors().element_selected)
                         })
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(div().text_color(sha_color).child(short_commit_id))
-                                .children(avatar)
-                                .child(name),
-                        )
-                        .child(timestamp)
+                        .child(div().text_color(sha_color).child(timestamp))
+                        .children(avatar)
+                        .child(name)
                         .hover(|style| style.bg(cx.theme().colors().element_hover))
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Right, {
@@ -596,12 +627,36 @@ fn deploy_blame_entry_context_menu(
         .read(cx)
         .blame()
         .and_then(|blame| blame.read(cx).highlighted_sha());
+    let editor_to_close = editor.clone();
     let context_menu = ContextMenu::build(window, cx, move |menu, _, _| {
         let sha = format!("{}", blame_entry.sha);
         let blame_revision = blame_entry.revision_target(highlighted_sha);
         let blame_previous_revision = blame_entry.previous_revision_target();
         let has_blame_targets = blame_revision.is_some() || blame_previous_revision.is_some();
+        let editor_to_close = editor_to_close.clone();
+        let commit_to_show = blame_entry.clone();
+        let repository_for_diff = repository.clone();
+        let workspace_for_diff = workspace.clone();
         menu.on_blur_subscription(Subscription::new(|| {}))
+            .entry("Close Annotations", None, move |window, cx| {
+                editor_to_close.update(cx, |editor, cx| {
+                    editor.toggle_git_blame(&git::Blame, window, cx);
+                });
+            })
+            .entry("Show Diff", None, move |window, cx| {
+                CommitView::open(
+                    commit_to_show.sha.to_string(),
+                    repository_for_diff.downgrade(),
+                    workspace_for_diff.clone(),
+                    CommitViewOptions {
+                        reveal_file: RepoPath::new(&commit_to_show.filename).ok(),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+            .separator()
             .entry("Copy Commit SHA", None, move |_, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
             })
@@ -795,4 +850,16 @@ fn existing_blame_editor(
             let blob = (file.as_ref() as &dyn std::any::Any).downcast_ref::<GitBlob>()?;
             (blob.path == *path).then_some(editor)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::author_surname;
+
+    #[test]
+    fn gutter_shows_the_author_surname() {
+        assert_eq!(author_surname("Aleksey Polovinkin"), "Polovinkin");
+        assert_eq!(author_surname("Bronya0"), "Bronya0");
+        assert_eq!(author_surname(""), "");
+    }
 }
