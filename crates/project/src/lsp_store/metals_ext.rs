@@ -307,7 +307,10 @@ pub fn register_notifications(lsp_store: WeakEntity<LspStore>, language_server: 
                                     uri: location.uri,
                                     external: false,
                                     take_focus: true,
-                                    selection: Some(location.range),
+                                    selection: Some(lsp::Range {
+                                        start: location.range.start,
+                                        end: location.range.start,
+                                    }),
                                     response_channel,
                                 },
                             ));

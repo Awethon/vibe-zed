@@ -35488,7 +35488,7 @@ async fn test_goto_definition_with_find_all_references_fallback(cx: &mut TestApp
             let mut a = two();
         }
 
-        fn «twoˇ»() {}"#
+        fn ˇtwo() {}"#
             .unindent(),
     );
 
@@ -35526,7 +35526,7 @@ async fn test_goto_definition_with_find_all_references_fallback(cx: &mut TestApp
             let mut a = two();
         }
 
-        fn «twoˇ»() {}"#
+        fn ˇtwo() {}"#
             .unindent(),
     );
     let editors = cx.update_workspace(|workspace, _, cx| {
@@ -35842,14 +35842,14 @@ async fn test_goto_definition_close_ranges_open_singleton(cx: &mut TestAppContex
         );
     });
 
-    // Both target ranges should be selected
+    // Both targets get a cursor at the start of their name
     cx.assert_editor_state(
         &r#"fn caller() {
             let _ = target();
         }
-        fn «target_aˇ»() {}
+        fn ˇtarget_a() {}
 
-        fn «target_bˇ»() {}
+        fn ˇtarget_b() {}
 
         fn target_c() {}
         "#

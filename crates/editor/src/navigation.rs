@@ -1920,7 +1920,13 @@ impl Editor {
                             .unfold(),
                             window,
                             cx,
-                            |s| s.select_anchor_ranges(target_ranges),
+                            |s| {
+                                s.select_anchor_ranges(
+                                    target_ranges
+                                        .into_iter()
+                                        .map(|range| range.start..range.start),
+                                )
+                            },
                         );
 
                         let target =
@@ -2008,7 +2014,13 @@ impl Editor {
                                     .unfold(),
                                     window,
                                     cx,
-                                    |s| s.select_anchor_ranges(target_ranges),
+                                    |s| {
+                                        s.select_anchor_ranges(
+                                            target_ranges
+                                                .into_iter()
+                                                .map(|range| range.start..range.start),
+                                        )
+                                    },
                                 );
 
                                 let nav_data = target_editor.navigation_data(

@@ -1343,7 +1343,7 @@ mod tests {
         cx.simulate_click(screen_coord.unwrap(), modifiers);
 
         cx.assert_editor_state(indoc! {"
-            struct «Aˇ»;
+            struct ˇA;
             let variable = A;
         "});
     }
@@ -1887,7 +1887,7 @@ mod tests {
             });
         cx.background_executor.run_until_parked();
         cx.assert_editor_state(indoc! {"
-                fn «testˇ»() { do_work(); }
+                fn ˇtest() { do_work(); }
                 fn do_work() { test(); }
             "});
 
@@ -1926,7 +1926,7 @@ mod tests {
         cx.background_executor.run_until_parked();
         cx.assert_editor_state(indoc! {"
                 fn test() { do_work(); }
-                fn «do_workˇ»() { test(); }
+                fn ˇdo_work() { test(); }
             "});
 
         // 1. We have a pending selection, mouse point is over a symbol that we have a response for, hitting cmd and nothing happens
@@ -3266,7 +3266,7 @@ mod tests {
         cx.simulate_click(hover_point, modifiers);
         cx.background_executor.run_until_parked();
         let destination = indoc! {"
-                struct «TestStructˇ»;
+                struct ˇTestStruct;
 
                 fn main() {
                     let variable = TestStruct;
@@ -4322,7 +4322,7 @@ Sentence ending file2.rs.
         // Assert that we navigated to the definition
         cx.assert_editor_state(indoc! {"
                     fn test() { do_work(); }
-                    fn «do_workˇ»() { test(); }
+                    fn ˇdo_work() { test(); }
                 "});
     }
 
@@ -4582,7 +4582,7 @@ Sentence ending file2.rs.
         cx.run_until_parked();
         cx.assert_editor_state(indoc! {"
             // See LICENSE for details
-            fn «definitionˇ»() {}
+            fn ˇdefinition() {}
         "});
     }
 
