@@ -7279,8 +7279,11 @@ impl ProjectPanel {
         let reserves_chevron_slot =
             chevron.is_none() && folder_indicator.shows_chevron() && folder_indicator.shows_icon();
 
-        let filename_text_color =
-            entry_git_aware_label_color(git_status, entry.is_ignored, is_marked);
+        let filename_text_color = if entry.is_dir() {
+            entry_git_aware_label_color(GitSummary::default(), entry.is_ignored, is_marked)
+        } else {
+            entry_git_aware_label_color(git_status, entry.is_ignored, is_marked)
+        };
 
         let is_cut = self
             .clipboard
