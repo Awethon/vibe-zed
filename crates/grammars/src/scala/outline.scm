@@ -33,3 +33,17 @@
 (val_definition
   "val" @context
   pattern: (identifier) @name) @item
+
+(function_declaration
+    "def" @context
+    name: (_) @name) @item
+
+(val_declaration
+  "val" @context
+  name: (_) @name) @item
+
+(instance_expression
+  "new" @context
+  .
+  (_) @name
+  (template_body)) @item

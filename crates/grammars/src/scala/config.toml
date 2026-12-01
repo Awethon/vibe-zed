@@ -30,3 +30,4 @@ brackets = [
 ]
 collapsed_placeholder = " /* ... */ "
 debuggers = ["Metals"]
+hierarchy_gutter_markers = true

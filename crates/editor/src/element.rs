@@ -2795,6 +2795,28 @@ impl EditorElement {
         })
     }
 
+    fn layout_hierarchy_indicators(
+        &self,
+        gutter: &Gutter,
+        rows: &[(DisplayRow, crate::hierarchy_markers::HierarchyMarker)],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        if self.split_side == Some(SplitSide::Left) {
+            return Vec::new();
+        }
+        self.editor.update(cx, |editor, cx| {
+            rows.iter()
+                .filter_map(|(display_row, marker)| {
+                    let item = editor
+                        .render_hierarchy_indicator(*display_row, marker.clone(), cx)
+                        .into_any_element();
+                    gutter.layout_hierarchy_item(*display_row, item, window, cx)
+                })
+                .collect_vec()
+        })
+    }
+
     fn layout_expand_toggles(
         &self,
         gutter_hitbox: &Hitbox,
@@ -2959,7 +2981,8 @@ impl EditorElement {
                     + point(
                         gutter.hitbox.size.width
                             - shaped_line.width
-                            - gutter.dimensions.right_padding,
+                            - gutter.dimensions.right_padding
+                            - gutter.dimensions.hierarchy_width,
                         ix as f32 * gutter.line_height
                             - Pixels::from(
                                 scroll_top % ScrollPixelOffset::from(gutter.line_height),
@@ -5675,6 +5698,10 @@ impl EditorElement {
             test_indicator.paint(window, cx);
         }
 
+        for hierarchy_indicator in layout.hierarchy_indicators.iter_mut() {
+            hierarchy_indicator.paint(window, cx);
+        }
+
         if let Some(diff_review_button) = layout.diff_review_button.as_mut() {
             diff_review_button.paint(window, cx);
         }
@@ -7108,6 +7135,38 @@ impl Gutter<'_> {
 
         let button = self.prepaint_button(render_item(cx, window), display_row, window, cx);
         Some(button)
+    }
+
+    fn layout_hierarchy_item(
+        &self,
+        display_row: DisplayRow,
+        mut item: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !self.range.contains(&display_row) || self.dimensions.hierarchy_width <= px(0.) {
+            return None;
+        }
+        let available_space = size(
+            AvailableSpace::Definite(self.dimensions.hierarchy_width),
+            AvailableSpace::Definite(self.line_height),
+        );
+        let item_size = item.layout_as_root(available_space, window, cx);
+        let x = self.hitbox.size.width
+            - self.dimensions.right_padding
+            - self.dimensions.hierarchy_width;
+        let mut y = Pixels::from(
+            (display_row.as_f64() - self.scroll_position.y)
+                * ScrollPixelOffset::from(self.line_height),
+        );
+        y += (self.line_height - item_size.height) / 2.;
+        item.prepaint_as_root(
+            self.hitbox.origin + point(x, y),
+            available_space,
+            window,
+            cx,
+        );
+        Some(item)
     }
 
     fn prepaint_button(
@@ -9764,6 +9823,15 @@ impl Element for EditorElement {
                         Vec::new()
                     };
 
+                    let hierarchy_rows = self
+                        .editor
+                        .read(cx)
+                        .hierarchy_indicators(start_row..end_row, &snapshot)
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    let hierarchy_indicators =
+                        self.layout_hierarchy_indicators(&gutter, &hierarchy_rows, window, cx);
+
                     let gutter_hover_button = self
                         .editor
                         .read(cx)
@@ -10079,6 +10147,7 @@ impl Element for EditorElement {
                         diff_hunk_controls,
                         mouse_context_menu,
                         test_indicators,
+                        hierarchy_indicators,
                         bookmarks,
                         breakpoints,
                         diff_review_button,
@@ -10287,6 +10356,7 @@ pub struct EditorLayout {
     navigation_overlay_paint_commands: Vec<NavigationOverlayPaintCommand>,
     selections: Vec<(PlayerColor, Vec<SelectionLayout>)>,
     test_indicators: Vec<AnyElement>,
+    hierarchy_indicators: Vec<AnyElement>,
     bookmarks: Vec<AnyElement>,
     breakpoints: Vec<AnyElement>,
     diff_review_button: Option<AnyElement>,
@@ -11715,6 +11785,7 @@ mod tests {
             width: px(30.0),
             margin: Pixels::ZERO,
             git_blame_entries_width: None,
+            hierarchy_width: Pixels::ZERO,
         };
         const EMPTY_ROW_INFO: RowInfo = RowInfo {
             buffer_id: None,

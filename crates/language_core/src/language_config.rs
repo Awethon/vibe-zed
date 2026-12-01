@@ -145,6 +145,10 @@ pub struct LanguageConfig {
     /// A list of preferred debuggers for this language.
     #[serde(default)]
     pub debuggers: IndexSet<SharedString>,
+    /// Whether the editor shows gutter icons for definitions that override or are implemented
+    /// elsewhere, using the language server's super method lenses and implementation requests.
+    #[serde(default)]
+    pub hierarchy_gutter_markers: bool,
 }
 
 impl LanguageConfig {
@@ -197,6 +201,7 @@ impl Default for LanguageConfig {
             completion_query_characters: Default::default(),
             linked_edit_characters: Default::default(),
             debuggers: Default::default(),
+            hierarchy_gutter_markers: false,
         }
     }
 }

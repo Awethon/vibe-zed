@@ -28,6 +28,7 @@ mod emmet_ext;
 mod fold;
 mod folding_ranges;
 mod git;
+mod hierarchy_markers;
 mod highlight_matching_bracket;
 pub mod hover_links;
 pub mod hover_popover;
@@ -1205,6 +1206,7 @@ pub struct Editor {
     selection_drag_state: SelectionDragState,
     colors: Option<LspColorData>,
     code_lens: Option<CodeLensState>,
+    hierarchy_markers: hierarchy_markers::HierarchyMarkers,
     post_scroll_update: Task<()>,
     use_document_folding_ranges: bool,
     inlay_hints: Option<LspInlayHintData>,
@@ -1305,6 +1307,7 @@ pub struct GutterDimensions {
     pub width: Pixels,
     pub margin: Pixels,
     pub git_blame_entries_width: Option<Pixels>,
+    pub hierarchy_width: Pixels,
 }
 
 impl GutterDimensions {
@@ -2109,6 +2112,7 @@ impl Editor {
                     }
                     project::Event::RefreshCodeLens { .. } => {
                         editor.refresh_code_lenses(None, window, cx);
+                        editor.refresh_hierarchy_markers(None, cx);
                     }
                     project::Event::RefreshDocumentColors { .. } => {
                         editor.refresh_document_colors(None, window, cx);
@@ -2565,6 +2569,7 @@ impl Editor {
             offscreen_lsp_data_tasks: HashMap::default(),
             colors: None,
             code_lens: None,
+            hierarchy_markers: Default::default(),
             use_document_folding_ranges: false,
             inlay_hints: None,
             next_color_inlay_id: 0,
@@ -11464,6 +11469,7 @@ impl Editor {
         self.refresh_document_links(for_buffer, cx);
         self.refresh_folding_ranges(for_buffer, window, cx);
         self.refresh_code_lenses(for_buffer, window, cx);
+        self.refresh_hierarchy_markers(for_buffer, cx);
         self.refresh_document_symbols(for_buffer, cx);
     }
 
@@ -12611,12 +12617,22 @@ impl EditorSnapshot {
                 px(0.)
             };
 
+            let hierarchy_width = if is_singleton
+                && self.buffer.as_singleton().is_some_and(|buffer| {
+                    hierarchy_markers::language_shows_hierarchy_markers(buffer.language())
+                }) {
+                hierarchy_markers::GUTTER_WIDTH
+            } else {
+                px(0.)
+            };
+
             GutterDimensions {
                 left_padding,
                 right_padding,
-                width: line_gutter_width + left_padding + right_padding,
+                width: line_gutter_width + left_padding + right_padding + hierarchy_width,
                 margin: GutterDimensions::default_gutter_margin(font_id, font_size, cx),
                 git_blame_entries_width,
+                hierarchy_width,
             }
         } else if self.offset_content {
             GutterDimensions::default_with_margin(font_id, font_size, cx)

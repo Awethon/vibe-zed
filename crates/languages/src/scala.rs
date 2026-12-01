@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 use task::{DebugScenario, TaskTemplate, TaskTemplates, VariableName};
-use util::{ResultExt, paths::PathStyle};
+use util::{ResultExt, merge_json_value_into, paths::PathStyle};
 
 const METALS_VERSION: &str = "2.0.0-RC1";
 const METALS_MAIN_CLASS: &str = "scala.meta.metals.Main";
@@ -429,7 +429,9 @@ impl LspAdapter for MetalsLspAdapter {
                     .and_then(|settings| settings.settings.clone())
             })
             .unwrap_or_else(|| json!({}));
-        Ok(json!({ "metals": settings }))
+        let mut metals = json!({ "superMethodLensesEnabled": true });
+        merge_json_value_into(settings, &mut metals);
+        Ok(json!({ "metals": metals }))
     }
 
     fn client_command(

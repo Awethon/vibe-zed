@@ -318,7 +318,17 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let mut all_lenses = Vec::new();
+        let hide_super_method_lenses =
+            self.buffer()
+                .read(cx)
+                .buffer(buffer_id)
+                .is_some_and(|buffer| {
+                    crate::hierarchy_markers::shows_hierarchy_markers(buffer.read(cx))
+                });
         for (_, action) in actions.iter().sorted_by_key(|(id, _)| **id) {
+            if hide_super_method_lenses && crate::hierarchy_markers::is_super_method_lens(action) {
+                continue;
+            }
             let Some(position) = snapshot.anchor_in_excerpt(action.range.start) else {
                 continue;
             };
