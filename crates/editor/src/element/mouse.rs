@@ -577,7 +577,7 @@ impl EditorElement {
         let text_hitbox = &position_map.text_hitbox;
         let gutter_hitbox = &position_map.gutter_hitbox;
         let point_for_position = position_map.point_for_position(event.position);
-        let mut click_count = event.click_count;
+        let click_count = event.click_count;
         let mut modifiers = event.modifiers;
 
         if let Some(hovered_hunk) =
@@ -597,8 +597,6 @@ impl EditorElement {
             editor.toggle_single_diff_hunk(hovered_hunk, cx);
             cx.notify();
             return;
-        } else if gutter_hitbox.is_hovered(window) {
-            click_count = 3; // Simulate triple-click when clicking the gutter to select lines
         } else if !text_hitbox.is_hovered(window) {
             return;
         }
