@@ -847,6 +847,10 @@ pub trait GitRepository: Send + Sync {
     -> BoxFuture<'_, Result<()>>;
     fn rename_branch(&self, branch: String, new_name: String) -> BoxFuture<'_, Result<()>>;
 
+    fn run_git_command(&self, _args: Vec<String>) -> BoxFuture<'_, Result<String>> {
+        async { anyhow::bail!("running git commands is not supported for this repository") }.boxed()
+    }
+
     fn delete_branch(
         &self,
         is_remote: bool,
@@ -2484,6 +2488,13 @@ impl GitRepository for RealGitRepository {
                 git_binary.run(&args).await?;
                 anyhow::Ok(())
             })
+            .boxed()
+    }
+
+    fn run_git_command(&self, args: Vec<String>) -> BoxFuture<'_, Result<String>> {
+        let git_binary = self.git_binary_in_worktree();
+        self.executor
+            .spawn(async move { git_binary?.run(&args).await })
             .boxed()
     }
 

@@ -4683,13 +4683,28 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(branch) = self
+            .active_repository
+            .as_ref()
+            .and_then(|repo| repo.read(cx).branch.clone())
+        else {
+            return;
+        };
+        self.push_branch(branch, force_push, select_remote, window, cx);
+    }
+
+    pub(crate) fn push_branch(
+        &mut self,
+        branch: Branch,
+        force_push: bool,
+        select_remote: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_push_and_pull(cx) {
             return;
         }
         let Some(repo) = self.active_repository.clone() else {
-            return;
-        };
-        let Some(branch) = repo.read(cx).branch.clone() else {
             return;
         };
         if !self.start_remote_operation(RemoteOperationKind::Push, cx) {

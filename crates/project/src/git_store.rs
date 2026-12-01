@@ -10170,6 +10170,24 @@ impl Repository {
         )
     }
 
+    pub fn run_git_command(&mut self, args: Vec<String>) -> oneshot::Receiver<Result<String>> {
+        let description = format!("git {}", args.join(" "));
+        self.send_job(
+            "run_git_command",
+            Some(description.into()),
+            move |repo, _cx| async move {
+                match repo {
+                    RepositoryState::Local(LocalRepositoryState { backend, .. }) => {
+                        backend.run_git_command(args).await
+                    }
+                    RepositoryState::Remote(_) => {
+                        anyhow::bail!("this git operation is only available for local repositories")
+                    }
+                }
+            },
+        )
+    }
+
     pub fn check_for_pushed_commits(&mut self) -> oneshot::Receiver<Result<Vec<SharedString>>> {
         let id = self.id;
         self.send_job(

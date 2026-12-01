@@ -35,8 +35,11 @@ use crate::{
     text_diff_view::TextDiffView,
 };
 
+mod branch_compare;
 pub mod branch_diff;
+mod branch_operations;
 pub mod branch_picker;
+mod branches_popup;
 mod commit_context_menu;
 mod commit_modal;
 pub mod commit_tooltip;
@@ -69,15 +72,9 @@ pub fn init(cx: &mut App) {
 
     git_ui_core::set_branch_picker_builder(
         |workspace, repository, window, cx| {
-            let picker = git_picker::popover(
-                workspace,
-                repository,
-                git_picker::GitPickerTab::Branches,
-                gpui::rems(34.),
-                window,
-                cx,
-            );
-            cx.new(|cx| git_ui_core::GitPickerPopover::new(picker, cx))
+            let popup =
+                cx.new(|cx| branches_popup::BranchesPopup::new(workspace, repository, window, cx));
+            cx.new(|cx| git_ui_core::GitPickerPopover::new(popup, cx))
         },
         cx,
     );
