@@ -813,6 +813,17 @@ async fn raw_to_buffer_semantic_tokens(
                         return None;
                     }
 
+                    if let Some(refiner) = refiner
+                        && end - start <= "Boolean".len()
+                        && refiner.leaves_to_syntax_highlighting(
+                            token.token_type.0,
+                            &buffer_snapshot.text_for_range(start..end).collect::<String>(),
+                        )
+                    {
+                        previous_type = Some(token.token_type.0);
+                        return None;
+                    }
+
                     let mut token_type = token.token_type.0;
                     let mut token_modifiers = token.token_modifiers;
                     if let Some(refiner) = refiner

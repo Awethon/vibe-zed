@@ -107,6 +107,10 @@ impl lsp::notification::Notification for MetalsDidFocusTextDocument {
 
 const MAX_MEMBER_ACCESS_GAP: usize = 64;
 
+const PRIMITIVE_TYPES: [&str; 9] = [
+    "Int", "Long", "Short", "Byte", "Char", "Float", "Double", "Boolean", "Unit",
+];
+
 #[derive(Clone, Debug, Default)]
 pub struct MetalsTokenRefiner {
     class_like_types: Vec<u32>,
@@ -144,6 +148,10 @@ impl MetalsTokenRefiner {
 
     pub fn max_gap(&self) -> usize {
         MAX_MEMBER_ACCESS_GAP
+    }
+
+    pub fn leaves_to_syntax_highlighting(&self, token_type: u32, text: &str) -> bool {
+        self.class_like_types.contains(&token_type) && PRIMITIVE_TYPES.contains(&text)
     }
 
     pub fn refine(
@@ -388,6 +396,16 @@ mod tests {
         assert_eq!(refined(Some(class), " = ", variable), (variable, readonly));
         assert_eq!(refined(None, "", variable), (variable, readonly));
         assert_eq!(refined(Some(class), ".", parameter), (parameter, readonly));
+    }
+
+    #[test]
+    fn primitive_types_are_left_to_syntax_highlighting() {
+        let refiner = MetalsTokenRefiner::from_legend(&metals_legend());
+        let (class, variable) = (0, 2);
+        assert!(refiner.leaves_to_syntax_highlighting(class, "Int"));
+        assert!(refiner.leaves_to_syntax_highlighting(class, "Boolean"));
+        assert!(!refiner.leaves_to_syntax_highlighting(class, "String"));
+        assert!(!refiner.leaves_to_syntax_highlighting(variable, "Int"));
     }
 
     #[test]
