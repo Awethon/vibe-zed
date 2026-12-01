@@ -1,31 +1,22 @@
-# Zed
+# vibe-zed
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+vibe-zed is an opinionated fork of [Zed](https://github.com/zed-industries/zed). The app it builds is called **vibez**.
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+It removes AI features, telemetry, collaboration, auto-update and the terms of service, and aims to give Scala developers an IntelliJ IDEA experience:
 
----
+- Built-in Scala support through Metals 2: status bar, run and debug lenses, go to super method, and IntelliJ-style semantic colors.
+- Implements and overrides icons in the gutter, with an implementations popup.
+- Search Everywhere (Shift+Shift), Find in Files (Cmd+Shift+F) and an IntelliJ-style branches popup.
+- A project panel with sbt modules, source roots and class, trait and object icons.
+- Darcula colors, the JetBrains keymap, JetBrains Mono, autosave and a compact editor layout.
 
-### Installation
+vibez keeps Zed's settings and data folders, so it shares settings with Zed, and the fork follows upstream Zed where it can.
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+### Building
 
-Other platforms are not yet available:
-
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
-
-### Developing Zed
-
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
-
-### Contributing
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
-
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+- [Building for macOS](./docs/src/development/macos.md)
+- [Building for Linux](./docs/src/development/linux.md)
+- [Building for Windows](./docs/src/development/windows.md)
 
 ### Licensing
 

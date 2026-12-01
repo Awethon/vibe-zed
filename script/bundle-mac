@@ -4,7 +4,7 @@ set -euo pipefail
 source script/lib/blob-store.sh
 
 build_flag="--release"
-zed_features=""
+zed_features="--features gpui_platform/runtime_shaders"
 remote_server_features=""
 target_dir="release"
 open_result=false
@@ -36,7 +36,7 @@ do
         d)
             export CARGO_INCREMENTAL=true
             build_flag="";
-            zed_features="--features util/debug-embed"
+            zed_features="--features util/debug-embed,gpui_platform/runtime_shaders"
             remote_server_features="--features debug-embed"
             target_dir="debug"
             ;;
