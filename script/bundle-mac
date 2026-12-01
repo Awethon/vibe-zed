@@ -5,7 +5,7 @@ source script/lib/blob-store.sh
 
 build_flag="--release"
 zed_features="--features gpui_platform/runtime_shaders"
-remote_server_features=""
+remote_server_features="--features gpui_platform/runtime_shaders"
 target_dir="release"
 open_result=false
 local_install=false
@@ -37,7 +37,7 @@ do
             export CARGO_INCREMENTAL=true
             build_flag="";
             zed_features="--features util/debug-embed,gpui_platform/runtime_shaders"
-            remote_server_features="--features debug-embed"
+            remote_server_features="--features debug-embed,gpui_platform/runtime_shaders"
             target_dir="debug"
             ;;
         i) local_install=true;;
