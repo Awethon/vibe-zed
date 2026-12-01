@@ -1,4 +1,5 @@
 pub mod project_panel_settings;
+mod project_structure;
 mod undo;
 mod utils;
 
@@ -141,6 +142,7 @@ impl State {
 
 pub struct ProjectPanel {
     project: Entity<Project>,
+    project_structure: project_structure::ProjectStructure,
     fs: Arc<dyn Fs>,
     focus_handle: FocusHandle,
     scroll_handle: UniformListScrollHandle,
@@ -321,6 +323,7 @@ struct EntryDetails {
     is_private: bool,
     worktree_id: WorktreeId,
     canonical_path: Option<Arc<Path>>,
+    decoration: Option<project_structure::EntryDecoration>,
 }
 
 /// The glyph a row's diagnostic mark decorates, and the shape of that mark.
@@ -796,9 +799,24 @@ impl ProjectPanel {
                         this.update_visible_entries(None, false, false, window, cx);
                         cx.notify();
                     }
-                    project::Event::WorktreeUpdatedEntries(_, _)
-                    | project::Event::WorktreeAdded(_)
-                    | project::Event::WorktreeOrderChanged => {
+                    project::Event::WorktreeUpdatedEntries(worktree_id, changes) => {
+                        let changed_paths = changes
+                            .iter()
+                            .map(|(path, _, _)| path.clone())
+                            .collect::<Vec<_>>();
+                        this.project_structure
+                            .forget_files(*worktree_id, &changed_paths);
+                        if changed_paths
+                            .iter()
+                            .any(|path| path.as_unix_str().starts_with(".bloop/"))
+                        {
+                            this.reload_project_structure(window, cx);
+                        }
+                        this.update_visible_entries(None, false, false, window, cx);
+                        cx.notify();
+                    }
+                    project::Event::WorktreeAdded(_) | project::Event::WorktreeOrderChanged => {
+                        this.reload_project_structure(window, cx);
                         this.update_visible_entries(None, false, false, window, cx);
                         cx.notify();
                     }
@@ -892,6 +910,7 @@ impl ProjectPanel {
             let weak_project_panel = cx.weak_entity();
             let mut this = Self {
                 project: project.clone(),
+                project_structure: Default::default(),
                 hover_scroll_task: None,
                 fs: workspace.app_state().fs.clone(),
                 focus_handle,
@@ -934,6 +953,7 @@ impl ProjectPanel {
                 ),
             };
             this.update_visible_entries(None, false, false, window, cx);
+            this.reload_project_structure(window, cx);
 
             this
         });
@@ -4638,6 +4658,7 @@ impl ProjectPanel {
             .collect();
         let hide_root = settings.hide_root && visible_worktrees.len() == 1;
         let hide_hidden = settings.hide_hidden;
+        let fold_barriers = self.project_structure.fold_barriers();
 
         let visible_entries_task = cx.spawn_in(window, async move |this, cx| {
             let new_state = cx
@@ -4688,6 +4709,10 @@ impl ProjectPanel {
                                         && entry.path != root_path.path
                                         && child_entries.next().is_none()
                                         && child.kind.is_dir()
+                                        && !fold_barriers
+                                            .contains(&(worktree_id, entry.path.clone()))
+                                        && !fold_barriers
+                                            .contains(&(worktree_id, child.path.clone()))
                                     {
                                         entry_iter.advance();
 
@@ -4898,6 +4923,7 @@ impl ProjectPanel {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.state = new_state;
+                this.load_missing_file_kinds(cx);
                 if let Some((worktree_id, entry_id)) = new_selected_entry {
                     this.selection = Some(SelectedEntry {
                         worktree_id,
@@ -6141,6 +6167,7 @@ impl ProjectPanel {
         let file_name = details.filename.clone();
 
         let chevron = details.chevron.clone();
+        let decoration = details.decoration.clone();
         let mut icon = details.icon.clone();
         if settings.file_icons && show_editor && details.kind.is_file() {
             let filename = self.filename_editor.read(cx).text(cx);
@@ -6734,13 +6761,26 @@ impl ProjectPanel {
                             .into_any_element()
                         };
 
-                        let icon_slot = if let Some(icon) = &icon {
+                        let folder_color = decoration
+                            .as_ref()
+                            .and_then(|decoration| project_structure::folder_color(decoration, cx));
+                        let file_badge = match &decoration {
+                            Some(project_structure::EntryDecoration::File(kind)) => Some(*kind),
+                            _ => None,
+                        };
+                        let icon_slot = if let Some(kind) = file_badge
+                            && icon.is_some()
+                        {
+                            Some(h_flex().child(project_structure::render_file_badge(kind)))
+                        } else if let Some(icon) = &icon {
                             Some(match diagnostic_mark.zip(decoration_color) {
                                 Some((DiagnosticMark::OnIcon(decoration_kind), color)) => {
                                     div().child(decorated(icon.clone(), decoration_kind, color))
                                 }
-                                _ => h_flex()
-                                    .child(Icon::from_path(icon.to_string()).color(Color::Muted)),
+                                _ => h_flex().child(
+                                    Icon::from_path(icon.to_string())
+                                        .color(folder_color.unwrap_or(Color::Muted)),
+                                ),
                             })
                         } else if let Some(DiagnosticMark::Standalone(icon_name)) = diagnostic_mark
                         {
@@ -6818,16 +6858,38 @@ impl ProjectPanel {
                                     ))
                                 }
 
-                                None => this.child(
-                                    Label::new(file_name)
-                                        .single_line()
-                                        .color(filename_text_color)
-                                        .when(
-                                            settings.bold_folder_labels && kind.is_dir(),
-                                            |this| this.weight(FontWeight::SEMIBOLD),
+                                None => {
+                                    let module_name = match &decoration {
+                                        Some(project_structure::EntryDecoration::Module(name)) => {
+                                            Some(name.clone())
+                                        }
+                                        _ => None,
+                                    };
+                                    let file_name = if kind.is_file() {
+                                        project_structure::display_name(&file_name)
+                                    } else {
+                                        file_name
+                                    };
+                                    this.gap_1()
+                                        .child(
+                                            Label::new(file_name)
+                                                .single_line()
+                                                .color(filename_text_color)
+                                                .when(
+                                                    (settings.bold_folder_labels && kind.is_dir())
+                                                        || module_name.is_some(),
+                                                    |this| this.weight(FontWeight::SEMIBOLD),
+                                                )
+                                                .into_any_element(),
                                         )
-                                        .into_any_element(),
-                                ),
+                                        .when_some(module_name, |this, module_name| {
+                                            this.child(
+                                                Label::new(format!("[{module_name}]"))
+                                                    .single_line()
+                                                    .color(Color::Muted),
+                                            )
+                                        })
+                                }
                             })
                     })
                     .on_secondary_mouse_down(cx.listener(
@@ -7154,6 +7216,7 @@ impl ProjectPanel {
         let is_expanded = expanded_entry_ids.binary_search(&entry.id).is_ok();
 
         let (chevron, icon) = Self::entry_icons(entry, is_expanded, cx);
+        let decoration = self.entry_decoration(worktree_id, entry);
         // Without a folder icon, the chevron is all that tells a folder from a file.
         let hide_chevron =
             folder_indicator.shows_icon() && self.state.empty_dir_ids.contains(&entry.id);
@@ -7248,6 +7311,7 @@ impl ProjectPanel {
             is_private: entry.is_private,
             worktree_id,
             canonical_path: entry.canonical_path.clone(),
+            decoration,
         }
     }
 
