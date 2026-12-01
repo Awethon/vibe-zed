@@ -1325,6 +1325,10 @@ impl GutterDimensions {
     pub fn full_width(&self) -> Pixels {
         self.margin + self.width
     }
+
+    pub fn line_numbers_width(&self) -> Pixels {
+        (self.width - self.left_padding - self.right_padding - self.hierarchy_width).max(px(0.))
+    }
 }
 
 struct CharacterDimensions {
@@ -12593,12 +12597,12 @@ impl EditorSnapshot {
             let left_padding = git_blame_entries_width.unwrap_or(Pixels::ZERO)
                 + if !is_singleton {
                     ch_width * 4.0
-                // runnables, breakpoints and bookmarks are shown in the same place
-                // if all three are there only the runnable is shown
-                } else if show_runnables || show_breakpoints || show_bookmarks {
+                } else if (show_runnables || show_breakpoints || show_bookmarks)
+                    && !show_line_numbers
+                {
                     ch_width * 3.0
                 } else if show_git_gutter && show_line_numbers {
-                    ch_width * 2.0
+                    ch_width
                 } else if show_git_gutter || show_line_numbers {
                     ch_width
                 } else {
@@ -12608,7 +12612,7 @@ impl EditorSnapshot {
             let shows_folds = is_singleton && gutter_settings.folds;
 
             let right_padding = if shows_folds && show_line_numbers {
-                ch_width * 4.0
+                ch_width * 2.5
             } else if shows_folds || (!is_singleton && show_line_numbers) {
                 ch_width * 3.0
             } else if show_line_numbers {

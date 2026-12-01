@@ -38,6 +38,7 @@ pub struct QuickActionBar {
     toggle_selections_handle: PopoverMenuHandle<ContextMenu>,
     toggle_settings_handle: PopoverMenuHandle<ContextMenu>,
     workspace: WeakEntity<Workspace>,
+    in_status_bar: bool,
 }
 
 impl QuickActionBar {
@@ -54,10 +55,28 @@ impl QuickActionBar {
             toggle_selections_handle: Default::default(),
             toggle_settings_handle: Default::default(),
             workspace: workspace.weak_handle(),
+            in_status_bar: false,
         };
         this.apply_settings(cx);
         cx.observe_global::<SettingsStore>(|this, cx| this.apply_settings(cx))
             .detach();
+        this
+    }
+
+    pub fn new_for_status_bar(
+        workspace: &Workspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let buffer_search_bar = cx.new(|cx| {
+            BufferSearchBar::new(
+                Some(workspace.project().read(cx).languages().clone()),
+                window,
+                cx,
+            )
+        });
+        let mut this = Self::new(buffer_search_bar, workspace, cx);
+        this.in_status_bar = true;
         this
     }
 
@@ -296,7 +315,11 @@ impl Render for QuickActionBar {
                         .toggle_state(self.toggle_settings_handle.is_deployed()),
                     Tooltip::text("Editor Controls"),
                 )
-                .anchor(Anchor::TopRight)
+                .anchor(if self.in_status_bar {
+                    Anchor::BottomRight
+                } else {
+                    Anchor::TopRight
+                })
                 .with_handle(self.toggle_settings_handle.clone())
                 .menu(move |window, cx| {
                     let menu = ContextMenu::build(window, cx, {
@@ -658,6 +681,12 @@ impl Render for QuickActionBar {
                 })
         };
 
+        if self.in_status_bar {
+            return h_flex()
+                .id("quick action bar")
+                .child(editor_settings_dropdown);
+        }
+
         h_flex()
             .id("quick action bar")
             .gap(DynamicSpacing::Base01.rems(cx))
@@ -721,13 +750,41 @@ impl RenderOnce for QuickActionBarButton {
     }
 }
 
+impl workspace::StatusItemView for QuickActionBar {
+    fn set_active_pane_item(
+        &mut self,
+        active_pane_item: Option<&dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.track_active_item(active_pane_item, window, cx);
+        cx.notify();
+    }
+
+    fn hide_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
+        None
+    }
+}
+
 impl ToolbarItemView for QuickActionBar {
     fn set_active_pane_item(
         &mut self,
         active_pane_item: Option<&dyn ItemHandle>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToolbarItemLocation {
+        self.track_active_item(active_pane_item, window, cx);
+        self.get_toolbar_item_location()
+    }
+}
+
+impl QuickActionBar {
+    fn track_active_item(
+        &mut self,
+        active_pane_item: Option<&dyn ItemHandle>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.active_item = active_pane_item.map(ItemHandle::boxed_clone);
         if let Some(active_item) = active_pane_item {
             self._inlay_hints_enabled_subscription.take();
@@ -769,6 +826,5 @@ impl ToolbarItemView for QuickActionBar {
                     }));
             }
         }
-        self.get_toolbar_item_location()
     }
 }

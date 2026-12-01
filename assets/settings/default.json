@@ -581,11 +581,11 @@
   // Toolbar related settings
   "toolbar": {
     // Whether to show breadcrumbs.
-    "breadcrumbs": true,
+    "breadcrumbs": false,
     // Whether to show quick action buttons.
-    "quick_actions": true,
+    "quick_actions": false,
     // Whether to show the Selections menu in the editor toolbar.
-    "selections_menu": true,
+    "selections_menu": false,
     // Whether to show code action buttons in the editor toolbar.
     "code_actions": false,
   },
@@ -1559,7 +1559,7 @@
     "inline_blame": {
       // Show "relative" or "absolute" dates inline and in the status bar.
       "date_style": "relative",
-      "enabled": true,
+      "enabled": false,
       // Sets a delay after which the inline blame information is shown.
       // Delay is restarted with every cursor movement.
       "delay_ms": 0,

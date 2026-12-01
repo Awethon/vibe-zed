@@ -20,10 +20,10 @@ use crate::{
     mouse_context_menu::MouseContextMenu,
 };
 
-pub(crate) const GUTTER_WIDTH: Pixels = px(43.);
-const COLUMN_WIDTH: Pixels = px(16.);
-const COLUMN_GAP: Pixels = px(1.);
-const LEADING_GAP: Pixels = px(9.);
+pub(crate) const GUTTER_WIDTH: Pixels = px(34.);
+const COLUMN_WIDTH: Pixels = px(15.);
+const COLUMN_GAP: Pixels = px(0.);
+const LEADING_GAP: Pixels = px(4.);
 const REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
 const MAX_IMPLEMENTATION_QUERIES: usize = 150;
 const SUPER_METHOD_LENS_COMMAND: &str = "goto";
@@ -563,7 +563,7 @@ fn hierarchy_badge(id: impl Into<ElementId>, kind: RelatedKind, up: bool) -> Sta
         });
     let arrow = div()
         .absolute()
-        .left(px(10.))
+        .left(px(9.))
         .bottom_0()
         .text_size(px(9.))
         .font_weight(gpui::FontWeight::BOLD)
@@ -572,7 +572,7 @@ fn hierarchy_badge(id: impl Into<ElementId>, kind: RelatedKind, up: bool) -> Sta
     div()
         .id(id)
         .relative()
-        .w(px(16.))
+        .w(px(15.))
         .h(px(15.))
         .cursor_pointer()
         .child(circle)

@@ -2448,6 +2448,9 @@ impl EditorElement {
                 .into_iter()
                 .enumerate()
                 .filter_map(|(i, indent_guide)| {
+                    if indent_guide.depth == 0 {
+                        return None;
+                    }
                     let single_indent_width =
                         column_pixels(&self.style, indent_guide.tab_size as usize, window);
                     let total_width = single_indent_width * indent_guide.depth as f32;
@@ -5307,6 +5310,17 @@ impl EditorElement {
                     ));
                 }
             }
+
+            let gutter = layout.gutter_hitbox.bounds;
+            if matches!(layout.mode, EditorMode::Full { .. }) && gutter.size.width > px(0.) {
+                window.paint_quad(fill(
+                    window.pixel_snap_bounds(Bounds {
+                        origin: point(gutter.right() - px(1.), gutter.origin.y),
+                        size: size(px(1.), gutter.size.height),
+                    }),
+                    cx.theme().colors().editor_indent_guide,
+                ));
+            }
         })
     }
 
@@ -7133,7 +7147,7 @@ impl Gutter<'_> {
             return None;
         }
 
-        let button = self.prepaint_button(render_item(cx, window), display_row, window, cx);
+        let button = self.prepaint_marker(render_item(cx, window), display_row, window, cx);
         Some(button)
     }
 
@@ -7167,6 +7181,43 @@ impl Gutter<'_> {
             cx,
         );
         Some(item)
+    }
+
+    fn prepaint_marker(
+        &self,
+        marker: AnyElement,
+        row: DisplayRow,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let number_width = self.dimensions.line_numbers_width();
+        if number_width <= px(0.) {
+            return self.prepaint_button(marker, row, window, cx);
+        }
+        let mut covered = div()
+            .w(number_width)
+            .h(self.line_height)
+            .flex()
+            .items_center()
+            .justify_end()
+            .bg(cx.theme().colors().editor_gutter_background)
+            .child(marker)
+            .into_any_element();
+        let available_space = size(
+            AvailableSpace::Definite(number_width),
+            AvailableSpace::Definite(self.line_height),
+        );
+        covered.layout_as_root(available_space, window, cx);
+        let y = Pixels::from(
+            (row.as_f64() - self.scroll_position.y) * ScrollPixelOffset::from(self.line_height),
+        );
+        covered.prepaint_as_root(
+            self.hitbox.origin + point(self.dimensions.left_padding, y),
+            available_space,
+            window,
+            cx,
+        );
+        covered
     }
 
     fn prepaint_button(
@@ -12518,7 +12569,19 @@ mod tests {
         }
 
         init_test(cx, |_| {});
-        cx.update(|cx| crate::git::set_blame_renderer(FixedWidthBlameRenderer, cx));
+        cx.update(|cx| {
+            crate::git::set_blame_renderer(FixedWidthBlameRenderer, cx);
+            settings::SettingsStore::update_global(cx, |settings, cx| {
+                settings.update_user_settings(cx, |settings| {
+                    settings
+                        .git
+                        .get_or_insert_default()
+                        .inline_blame
+                        .get_or_insert_default()
+                        .enabled = Some(true);
+                });
+            });
+        });
 
         let fs = project::FakeFs::new(cx.executor());
         fs.insert_tree(
